@@ -1,0 +1,70 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: agent-guard
+  # 默认使用内存库 + 启动自动灌入演示数据，开箱即跑；
+  # 想持久化请用 --spring.profiles.active=mysql
+  datasource:
+    url: jdbc:h2:mem:agentguard;DB_CLOSE_DELAY=-1;MODE=MySQL
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    show-sql: false
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  health:
+    redis:
+      enabled: false
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+agentguard:
+  jwt:
+    # 生产环境务必通过环境变量覆盖：AGENTGUARD_JWT_SECRET
+    secret: ${AGENTGUARD_JWT_SECRET:agentguard-demo-secret-key-please-change-in-production-2026}
+    admin-token-ttl-seconds: 86400
+    agent-token-ttl-seconds: 300
+  ratelimit:
+    # local = 单机令牌桶；redis = 分布式固定窗口（需启动 Redis）
+    mode: local
+  gateway:
+    connect-timeout-ms: 3000
+    read-timeout-ms: 8000
+    summary-max-length: 1000
+    # 非空时只允许转发到这些上游域名，防止 SSRF
+    allowed-upstream-hosts: []
+  risk:
+    high-frequency-per-minute: 600
+    # 时间窗口内累计越权次数达到阈值，自动熔断该 Agent
+    auto-suspend-denied-attempts: 10
+    auto-suspend-window-seconds: 300
+  seed:
+    enabled: true
+  # 演示资源的上游地址前缀（演示上游服务就在本进程里）
+  demo:
+    base-url: http://127.0.0.1:${server.port:8080}
