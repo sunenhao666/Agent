@@ -4,15 +4,20 @@ import com.agentguard.common.BizException;
 import com.agentguard.domain.dto.PolicyEvaluateRequest;
 import com.agentguard.domain.dto.PolicyEvaluateResponse;
 import com.agentguard.domain.dto.PolicySaveRequest;
+import com.agentguard.domain.dto.PolicyVersionVO;
 import com.agentguard.domain.dto.PolicyVO;
 import com.agentguard.domain.entity.Agent;
 import com.agentguard.domain.entity.Policy;
+import com.agentguard.domain.entity.PolicyVersion;
 import com.agentguard.policy.DecisionResult;
+import com.agentguard.policy.PolicyConflictDetector;
 import com.agentguard.policy.PolicyEngine;
 import com.agentguard.policy.PolicyCache;
 import com.agentguard.policy.PolicyInvalidationPublisher;
 import com.agentguard.policy.PolicyRequest;
 import com.agentguard.repository.PolicyRepository;
+import com.agentguard.repository.PolicyVersionRepository;
+import com.agentguard.common.JsonUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
@@ -42,6 +47,8 @@ public class PolicyService {
     private final PolicyEngine policyEngine;
     private final AgentService agentService;
     private final PolicyInvalidationPublisher invalidationPublisher;
+    private final PolicyVersionRepository policyVersionRepository;
+    private final PolicyConflictDetector policyConflictDetector;
 
     @Transactional(readOnly = true)
     public List<PolicyVO> list() {
@@ -56,9 +63,11 @@ public class PolicyService {
 
     @Transactional
     public PolicyVO create(PolicySaveRequest request) {
+        warnConflicts(request, null);
         Policy policy = new Policy();
         apply(policy, request);
         Policy saved = policyRepository.save(policy);
+        snapshot(saved, "CREATE", null);
         policyCache.invalidate();
         invalidationPublisher.publish("create:" + saved.getId());
         log.info("新增策略 {}（{}）", saved.getName(), saved.getEffect());
@@ -67,9 +76,11 @@ public class PolicyService {
 
     @Transactional
     public PolicyVO update(Long id, PolicySaveRequest request) {
+        warnConflicts(request, id);
         Policy policy = load(id);
         apply(policy, request);
         Policy saved = policyRepository.save(policy);
+        snapshot(saved, "UPDATE", null);
         policyCache.invalidate();
         invalidationPublisher.publish("update:" + id);
         return PolicyVO.from(saved);
@@ -80,6 +91,7 @@ public class PolicyService {
         Policy policy = load(id);
         policy.setEnabled(enabled);
         Policy saved = policyRepository.save(policy);
+        snapshot(saved, enabled ? "ENABLE" : "DISABLE", null);
         policyCache.invalidate();
         invalidationPublisher.publish("enabled:" + id);
         return PolicyVO.from(saved);
@@ -87,9 +99,67 @@ public class PolicyService {
 
     @Transactional
     public void delete(Long id) {
-        policyRepository.delete(load(id));
+        Policy policy = load(id);
+        snapshot(policy, "DELETE", null);
+        policyRepository.delete(policy);
         policyCache.invalidate();
         invalidationPublisher.publish("delete:" + id);
+    }
+
+    // ---------- 版本与回滚 ----------
+
+    @Transactional(readOnly = true)
+    public List<PolicyVersionVO> versions(Long policyId) {
+        return policyVersionRepository.findByPolicyIdOrderByVersionDesc(policyId).stream()
+                .map(PolicyVersionVO::from)
+                .toList();
+    }
+
+    /** 回滚到指定版本：把当时的内容重新应用，并留下一条 ROLLBACK 版本记录 */
+    @Transactional
+    public PolicyVO rollback(Long policyId, Integer version) {
+        PolicyVersion target = policyVersionRepository.findByPolicyIdAndVersion(policyId, version)
+                .orElseThrow(() -> BizException.notFound("策略版本不存在: " + policyId + " v" + version));
+        PolicySaveRequest snapshot = JsonUtils.fromJson(target.getSnapshotJson(), PolicySaveRequest.class);
+        Policy policy = policyRepository.findById(policyId)
+                .orElseThrow(() -> BizException.notFound("策略不存在: " + policyId));
+        apply(policy, snapshot);
+        Policy saved = policyRepository.save(policy);
+        snapshot(saved, "ROLLBACK", "回滚到 v" + version);
+        policyCache.invalidate();
+        invalidationPublisher.publish("rollback:" + policyId);
+        log.info("策略 {} 已回滚到 v{}", policyId, version);
+        return PolicyVO.from(saved);
+    }
+
+    /** 保存前的冲突检查：只提示不拦截 */
+    @Transactional(readOnly = true)
+    public List<String> checkConflicts(PolicySaveRequest request, Long excludeId) {
+        return policyConflictDetector.detect(request, excludeId, policyRepository.findAll());
+    }
+
+    private void warnConflicts(PolicySaveRequest request, Long excludeId) {
+        List<String> warnings = checkConflicts(request, excludeId);
+        warnings.forEach(w -> log.warn("策略冲突提示：{}", w));
+    }
+
+    private void snapshot(Policy policy, String changeType, String comment) {
+        int next = policyVersionRepository.findTopByPolicyIdOrderByVersionDesc(policy.getId())
+                .map(v -> v.getVersion() + 1)
+                .orElse(1);
+        PolicyVersion version = new PolicyVersion();
+        version.setPolicyId(policy.getId());
+        version.setVersion(next);
+        version.setChangeType(changeType);
+        version.setSnapshotJson(JsonUtils.toJson(toSaveRequest(policy)));
+        version.setComment(comment);
+        policyVersionRepository.save(version);
+    }
+
+    private static PolicySaveRequest toSaveRequest(Policy policy) {
+        return new PolicySaveRequest(policy.getName(), policy.getDescription(), policy.getPriority(),
+                policy.getEffect(), policy.getSubjectType(), policy.getSubjectValue(),
+                policy.getResourcePattern(), policy.getActions(), policy.getConditionsJson(), policy.isEnabled());
     }
 
     @Transactional(readOnly = true)

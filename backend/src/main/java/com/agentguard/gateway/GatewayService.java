@@ -134,6 +134,12 @@ public class GatewayService {
             headers.set("X-RateLimit-Remaining", String.valueOf(ctx.getRateLimitRemaining()));
         }
         String contentType = ctx.getResponseHeaders().get(HttpHeaders.CONTENT_TYPE);
+        // 过滤器额外塞进来的响应头（例如审批单号 X-AgentGuard-Approval-Id）要原样带给调用方
+        ctx.getResponseHeaders().forEach((name, value) -> {
+            if (!HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(name)) {
+                headers.set(name, value);
+            }
+        });
         headers.setContentType(contentType == null ? MediaType.APPLICATION_JSON : MediaType.parseMediaType(contentType));
         return ResponseEntity.status(ctx.getResponseStatus())
                 .headers(headers)

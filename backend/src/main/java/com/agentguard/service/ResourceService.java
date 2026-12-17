@@ -117,6 +117,7 @@ public class ResourceService {
         resource.setPiiMasking(Boolean.TRUE.equals(request.piiMasking()));
         resource.setTimeoutMs(request.timeoutMs() == null ? 8000 : request.timeoutMs());
         resource.setMaxQps(request.maxQps() == null ? 100 : request.maxQps());
+        resource.setRequireApproval(Boolean.TRUE.equals(request.requireApproval()));
         resource.setTags(request.tags());
         resource.setDescription(request.description());
         resource.setEnabled(request.enabled() == null || request.enabled());

@@ -15,6 +15,7 @@ public record ResourceSaveRequest(
         Boolean piiMasking,
         Integer timeoutMs,
         Integer maxQps,
+        Boolean requireApproval,
         String tags,
         String description,
         Boolean enabled

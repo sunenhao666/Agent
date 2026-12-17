@@ -34,4 +34,12 @@ public interface AuditLogRepository extends JpaRepository<AuditLog, Long>, JpaSp
     @Query("select a.blockedBy, count(a) from AuditLog a where a.createdAt >= :since and a.blockedBy is not null "
             + "group by a.blockedBy order by count(a) desc")
     List<Object[]> blockedReasonsSince(@Param("since") Instant since);
+
+    // ---------- 哈希链 ----------
+
+    java.util.Optional<AuditLog> findTopByChainIdOrderBySeqDesc(Integer chainId);
+
+    List<AuditLog> findByChainIdOrderBySeqAsc(Integer chainId);
+
+    long countByChainIdIsNull();
 }

@@ -18,6 +18,7 @@ public record ResourceVO(
         boolean piiMasking,
         int timeoutMs,
         int maxQps,
+        boolean requireApproval,
         List<String> tags,
         String description,
         boolean enabled,
@@ -27,6 +28,7 @@ public record ResourceVO(
     public static ResourceVO from(ToolResource r) {
         return new ResourceVO(r.getId(), r.getCode(), r.getName(), r.getType(), r.getHttpMethod(),
                 r.getUpstreamUrl(), r.getRiskLevel(), r.isPiiMasking(), r.getTimeoutMs(), r.getMaxQps(),
+                r.isRequireApproval(),
                 AgentVO.splitTags(r.getTags()), r.getDescription(), r.isEnabled(),
                 r.getCreatedAt(), r.getUpdatedAt());
     }

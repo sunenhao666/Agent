@@ -20,7 +20,8 @@ import java.time.Instant;
         @Index(name = "idx_audit_agent", columnList = "agentId"),
         @Index(name = "idx_audit_created", columnList = "createdAt"),
         @Index(name = "idx_audit_decision", columnList = "decision"),
-        @Index(name = "idx_audit_resource", columnList = "resourceCode")
+        @Index(name = "idx_audit_resource", columnList = "resourceCode"),
+        @Index(name = "idx_audit_chain", columnList = "chainId,seq")
 })
 public class AuditLog {
 
@@ -94,6 +95,22 @@ public class AuditLog {
 
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
+
+    // ---------- 哈希链字段：用于防篡改校验 ----------
+
+    /** 链分区：同一个 Agent 的调用落在同一条链上 */
+    private Integer chainId;
+
+    /** 链内序号，从 1 递增 */
+    private Long seq;
+
+    /** 上一条记录的哈希（创世记录为 GENESIS） */
+    @Column(length = 64)
+    private String prevHash;
+
+    /** 本条记录的哈希：SHA-256(chainId|seq|prevHash|关键字段) */
+    @Column(length = 64)
+    private String hash;
 
     @PrePersist
     public void prePersist() {

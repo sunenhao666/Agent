@@ -53,6 +53,9 @@ public class ToolResource extends BaseEntity {
     /** 该资源的默认 QPS 上限 */
     private int maxQps = 100;
 
+    /** 是否需要人工审批：命中后网关返回 202 + 审批单号，批准后凭单号重试才放行 */
+    private boolean requireApproval = false;
+
     @Column(length = 256)
     private String tags;
 

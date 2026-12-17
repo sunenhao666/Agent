@@ -69,6 +69,17 @@ public class DemoUpstreamController {
         return result;
     }
 
+    @Operation(summary = "取消订单（高风险，需要人工审批）")
+    @PostMapping("/order/cancel")
+    public Map<String, Object> cancelOrder(@RequestBody Map<String, Object> request) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("orderId", request.get("orderId"));
+        result.put("reason", request.getOrDefault("reason", "用户申请取消"));
+        result.put("status", "CANCELLED");
+        result.put("cancelledAt", Instant.now().toString());
+        return result;
+    }
+
     @Operation(summary = "退款（极高风险，默认禁止任何 Agent 调用）")
     @PostMapping("/payment/refund")
     public Map<String, Object> refund(@RequestBody Map<String, Object> request) {

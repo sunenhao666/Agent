@@ -1,8 +1,11 @@
 package com.agentguard.service;
 
+import com.agentguard.audit.AuditChainService;
+import com.agentguard.audit.AuditSink;
 import com.agentguard.common.JsonUtils;
 import com.agentguard.common.PageResult;
 import com.agentguard.config.AgentGuardProperties;
+import com.agentguard.domain.dto.AuditEvent;
 import com.agentguard.domain.dto.AuditLogVO;
 import com.agentguard.domain.dto.AuditQuery;
 import com.agentguard.domain.dto.AuditStatsVO;
@@ -42,43 +45,27 @@ public class AuditService {
 
     private final AuditLogRepository auditLogRepository;
     private final AgentGuardProperties properties;
+    private final AuditSink auditSink;
+    private final AuditChainService auditChainService;
 
-    @Async("auditExecutor")
-    @Transactional
+    /**
+     * 记录一次网关调用。事件交给 {@link AuditSink}：
+     * db 模式走异步线程池直写，kafka 模式投递消息队列后批量入库。
+     * 无论哪种模式，主链路都不等待落库完成。
+     */
     public void record(AgentContext ctx) {
         try {
-            AuditLog logEntity = new AuditLog();
-            logEntity.setRequestId(ctx.getRequestId());
-            logEntity.setAgentId(ctx.getAgent() == null ? null : ctx.getAgent().getId());
-            logEntity.setAgentName(ctx.getAgent() == null ? null : ctx.getAgent().getName());
-            logEntity.setCredentialId(ctx.getCredential() == null ? null : ctx.getCredential().getId());
-            logEntity.setKeyId(ctx.getKeyId());
-            logEntity.setResourceCode(ctx.getResourceCode());
-            logEntity.setAction("invoke");
-            logEntity.setHttpMethod(ctx.getMethod());
-            logEntity.setPath(ctx.getPath());
-            logEntity.setClientIp(ctx.getClientIp());
-            logEntity.setDecision(ctx.getDecision());
-            logEntity.setBlockedBy(ctx.getBlockedBy());
-            logEntity.setDenyReason(JsonUtils.truncate(ctx.getDenyReason(), 500));
-            logEntity.setMatchedPolicyIds(ctx.getMatchedPolicyIds() == null || ctx.getMatchedPolicyIds().isEmpty()
-                    ? null : String.join(",", ctx.getMatchedPolicyIds().stream().map(String::valueOf).toList()));
-            logEntity.setRiskLevel(ctx.getRiskLevel());
-            logEntity.setRiskRules(ctx.getRiskRules() == null || ctx.getRiskRules().isEmpty()
-                    ? null : String.join(",", ctx.getRiskRules()));
-            logEntity.setStatusCode(ctx.getResponseStatus());
-            logEntity.setLatencyMs(ctx.elapsedMillis());
-            logEntity.setReqSize(ctx.getBody() == null ? 0 : ctx.getBody().length());
-            logEntity.setRespSize(ctx.getResponseBody() == null ? 0 : ctx.getResponseBody().length());
-            int max = properties.getGateway().getSummaryMaxLength();
-            logEntity.setReqSummary(JsonUtils.truncate(ctx.getBody(), max));
-            logEntity.setRespSummary(JsonUtils.truncate(ctx.getResponseBody(), max));
-            logEntity.setCreatedAt(Instant.now());
-            auditLogRepository.save(logEntity);
+            auditSink.submit(AuditEvent.from(ctx, properties.getGateway().getSummaryMaxLength()));
         } catch (Exception e) {
             // 审计失败不能影响业务，但必须留下痕迹
-            log.error("写审计日志失败，requestId={}", ctx.getRequestId(), e);
+            log.error("提交审计事件失败，requestId={}", ctx.getRequestId(), e);
         }
+    }
+
+    /** 校验某条哈希链是否完整（防篡改检查） */
+    @Transactional(readOnly = true)
+    public AuditChainService.ChainVerifyResult verify(int chainId) {
+        return auditChainService.verify(chainId);
     }
 
     @Transactional(readOnly = true)

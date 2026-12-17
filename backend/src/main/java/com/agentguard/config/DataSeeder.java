@@ -42,6 +42,7 @@ public class DataSeeder implements ApplicationRunner {
     private final RiskEventRepository riskEventRepository;
     private final PasswordEncoder passwordEncoder;
     private final SecretHasher secretHasher;
+    private final com.agentguard.audit.AuditChainService auditChainService;
 
     private final Environment environment;
 
@@ -124,7 +125,7 @@ public class DataSeeder implements ApplicationRunner {
         createCredential(agents.get(1), "ak_demo_da01", "sk_demo_data_analysis_2026",
                 "weather.query,knowledge.search", "数据分析 Agent 演示凭据");
         createCredential(agents.get(2), "ak_demo_ops01", "sk_demo_ops_automation_2026",
-                "order.create,knowledge.search,weather.query", "运维 Agent 演示凭据");
+                "order.create,order.cancel,knowledge.search,weather.query", "运维 Agent 演示凭据");
     }
 
     private void createCredential(Agent agent, String keyId, String secret, String scopes, String description) {
@@ -154,6 +155,9 @@ public class DataSeeder implements ApplicationRunner {
         saveResource("order.create", "创建订单", ResourceType.HTTP_TOOL, "POST",
                 demoBase() + "/demo/order/create", RiskLevel.MEDIUM, false, 20,
                 "order,write", "写操作，限制 QPS 与来源网段");
+        saveResource("order.cancel", "取消订单", ResourceType.HTTP_TOOL, "POST",
+                demoBase() + "/demo/order/cancel", RiskLevel.HIGH, false, 10,
+                "order,write,approval", "高风险写操作，必须人工审批后才能执行", true);
         saveResource("payment.refund", "订单退款", ResourceType.HTTP_TOOL, "POST",
                 demoBase() + "/demo/payment/refund", RiskLevel.CRITICAL, false, 5,
                 "payment,write", "资金类操作，默认禁止任何 Agent 调用");
@@ -167,6 +171,12 @@ public class DataSeeder implements ApplicationRunner {
 
     private void saveResource(String code, String name, ResourceType type, String method, String upstream,
                               RiskLevel risk, boolean piiMasking, int maxQps, String tags, String description) {
+        saveResource(code, name, type, method, upstream, risk, piiMasking, maxQps, tags, description, false);
+    }
+
+    private void saveResource(String code, String name, ResourceType type, String method, String upstream,
+                              RiskLevel risk, boolean piiMasking, int maxQps, String tags, String description,
+                              boolean requireApproval) {
         ToolResource resource = new ToolResource();
         resource.setCode(code);
         resource.setName(name);
@@ -177,6 +187,7 @@ public class DataSeeder implements ApplicationRunner {
         resource.setPiiMasking(piiMasking);
         resource.setTimeoutMs(8000);
         resource.setMaxQps(maxQps);
+        resource.setRequireApproval(requireApproval);
         resource.setTags(tags);
         resource.setDescription(description);
         resource.setEnabled(true);
@@ -197,7 +208,7 @@ public class DataSeeder implements ApplicationRunner {
                 SubjectType.AGENT, "data-analysis-agent", "knowledge.search,weather.query", null, true);
         savePolicy("运维 Agent 可创建订单（限内网 + 5 QPS）",
                 "演示条件：来源网段 + QPS 上限", 200, PolicyEffect.ALLOW,
-                SubjectType.AGENT, "ops-automation-agent", "order.create,knowledge.search,weather.query",
+                SubjectType.AGENT, "ops-automation-agent", "order.create,order.cancel,knowledge.search,weather.query",
                 "{\"ipCidrs\":[\"127.0.0.1/32\",\"10.0.0.0/8\"],\"maxQps\":5}", true);
         savePolicy("所有 Agent 可查天气", "公共低风险工具", 100, PolicyEffect.ALLOW,
                 SubjectType.ANY, null, "weather.query", null, true);
@@ -259,9 +270,12 @@ public class DataSeeder implements ApplicationRunner {
             auditLog.setRespSize(denied ? 120 : 320);
             auditLog.setReqSummary("{\"city\":\"Beijing\"}");
             auditLog.setRespSummary(denied ? "{\"code\":403,\"message\":\"命中禁止策略\"}" : "{\"result\":\"ok\"}");
-            auditLog.setCreatedAt(now.minus(Duration.ofMinutes(random.nextInt(24 * 60))));
+            auditLog.setCreatedAt(now.minus(Duration.ofMinutes(random.nextInt(24 * 60)))
+                    .truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
             logs.add(auditLog);
         }
+        // 演示数据也串进哈希链，这样一进控制台就能体验"防篡改校验"
+        logs.forEach(log -> auditChainService.append(log, 1));
         auditLogRepository.saveAll(logs);
 
         RiskEvent event = new RiskEvent();

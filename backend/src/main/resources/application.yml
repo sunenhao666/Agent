@@ -31,6 +31,8 @@ spring:
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:127.0.0.1:9092}
     producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
       acks: all
       retries: 3
       properties:
@@ -41,6 +43,8 @@ spring:
         batch.size: 65536
     consumer:
       group-id: ${AGENTGUARD_AUDIT_GROUP:agentguard-audit-consumer}
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       auto-offset-reset: earliest
       max-poll-records: 500
 

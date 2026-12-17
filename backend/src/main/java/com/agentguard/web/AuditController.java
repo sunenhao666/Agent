@@ -1,6 +1,7 @@
 package com.agentguard.web;
 
 import com.agentguard.common.ApiResponse;
+import com.agentguard.audit.AuditChainService;
 import com.agentguard.common.BizException;
 import com.agentguard.common.PageResult;
 import com.agentguard.domain.dto.AuditLogVO;
@@ -45,6 +46,13 @@ public class AuditController {
     @GetMapping("/stats")
     public ApiResponse<AuditStatsVO> stats(@RequestParam(defaultValue = "24") int hours) {
         return ApiResponse.ok(auditService.stats(hours));
+    }
+
+    @Operation(summary = "校验审计哈希链（防篡改检查）",
+            description = "按序号重算整条链的哈希，返回第一处断裂位置；正常应返回 valid=true")
+    @GetMapping("/verify")
+    public ApiResponse<AuditChainService.ChainVerifyResult> verify(@RequestParam(defaultValue = "1") int chainId) {
+        return ApiResponse.ok(auditService.verify(chainId));
     }
 
     private static Instant parseInstant(String value, String name) {

@@ -5,6 +5,7 @@ import com.agentguard.domain.dto.PolicyEvaluateRequest;
 import com.agentguard.domain.dto.PolicyEvaluateResponse;
 import com.agentguard.domain.dto.PolicySaveRequest;
 import com.agentguard.domain.dto.PolicyVO;
+import com.agentguard.domain.dto.PolicyVersionVO;
 import com.agentguard.service.PolicyService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -65,5 +66,24 @@ public class PolicyController {
     @PostMapping("/evaluate")
     public ApiResponse<PolicyEvaluateResponse> evaluate(@Valid @RequestBody PolicyEvaluateRequest request) {
         return ApiResponse.ok(policyService.evaluate(request));
+    }
+
+    @Operation(summary = "冲突检测", description = "保存前调用，返回与现有策略可能冲突的提示（只提示不拦截）")
+    @PostMapping("/conflicts")
+    public ApiResponse<List<String>> conflicts(@Valid @RequestBody PolicySaveRequest request,
+                                               @RequestParam(required = false) Long excludeId) {
+        return ApiResponse.ok(policyService.checkConflicts(request, excludeId));
+    }
+
+    @Operation(summary = "策略版本历史")
+    @GetMapping("/{id}/versions")
+    public ApiResponse<List<PolicyVersionVO>> versions(@PathVariable Long id) {
+        return ApiResponse.ok(policyService.versions(id));
+    }
+
+    @Operation(summary = "回滚到指定版本")
+    @PostMapping("/{id}/rollback/{version}")
+    public ApiResponse<PolicyVO> rollback(@PathVariable Long id, @PathVariable Integer version) {
+        return ApiResponse.ok(policyService.rollback(id, version));
     }
 }

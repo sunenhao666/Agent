@@ -29,13 +29,17 @@ public record AuditLogVO(
         Integer respSize,
         String reqSummary,
         String respSummary,
-        Instant createdAt
+        Instant createdAt,
+        Integer chainId,
+        Long seq,
+        String hash
 ) {
     public static AuditLogVO from(AuditLog a) {
         return new AuditLogVO(a.getId(), a.getRequestId(), a.getAgentId(), a.getAgentName(), a.getKeyId(),
                 a.getResourceCode(), a.getAction(), a.getHttpMethod(), a.getPath(), a.getClientIp(),
                 a.getDecision(), a.getBlockedBy(), a.getDenyReason(), a.getMatchedPolicyIds(),
                 a.getRiskLevel(), a.getRiskRules(), a.getStatusCode(), a.getLatencyMs(),
-                a.getReqSize(), a.getRespSize(), a.getReqSummary(), a.getRespSummary(), a.getCreatedAt());
+                a.getReqSize(), a.getRespSize(), a.getReqSummary(), a.getRespSummary(), a.getCreatedAt(),
+                a.getChainId(), a.getSeq(), a.getHash());
     }
 }
