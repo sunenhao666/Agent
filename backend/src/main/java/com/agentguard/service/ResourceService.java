@@ -8,6 +8,7 @@ import com.agentguard.domain.entity.ToolResource;
 import com.agentguard.domain.enums.ResourceType;
 import com.agentguard.domain.enums.RiskLevel;
 import com.agentguard.repository.ToolResourceRepository;
+import com.agentguard.gateway.GatewayLookupCache;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -29,6 +30,7 @@ import java.util.List;
 public class ResourceService {
 
     private final ToolResourceRepository resourceRepository;
+    private final GatewayLookupCache lookupCache;
 
     @Transactional(readOnly = true)
     public PageResult<ResourceVO> query(String keyword, ResourceType type, RiskLevel riskLevel, int page, int size) {
@@ -84,13 +86,17 @@ public class ResourceService {
             throw BizException.conflict("资源编码已存在: " + request.code());
         }
         apply(resource, request);
-        return ResourceVO.from(resourceRepository.save(resource));
+        ToolResource saved = resourceRepository.save(resource);
+        lookupCache.evictResource(saved.getCode());
+        return ResourceVO.from(saved);
     }
 
     @Transactional
     public void delete(Long id) {
-        resourceRepository.delete(resourceRepository.findById(id)
-                .orElseThrow(() -> BizException.notFound("资源不存在: " + id)));
+        ToolResource resource = resourceRepository.findById(id)
+                .orElseThrow(() -> BizException.notFound("资源不存在: " + id));
+        lookupCache.evictResource(resource.getCode());
+        resourceRepository.delete(resource);
     }
 
     @Transactional(readOnly = true)

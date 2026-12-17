@@ -1,46 +1,17 @@
 package com.agentguard.risk;
 
-import org.springframework.stereotype.Component;
-
-import java.util.concurrent.ConcurrentHashMap;
-
 /**
- * 内存固定窗口计数器，用于"高频调用""多次越权"这类频率型风险规则。
+ * 频率计数器抽象。风控的"高频调用""多次越权"都依赖它。
  *
- * <p>单机够用；集群下应换成 Redis 的 INCR + EXPIRE（和限流器同理）。
+ * <p>单机用进程内窗口计数；多实例必须外置到 Redis，否则每个节点各算各的，
+ * 攻击者只要把请求打散到不同节点就能绕过阈值。
  */
-@Component
-public class FrequencyCounter {
-
-    private final ConcurrentHashMap<String, Window> windows = new ConcurrentHashMap<>();
+public interface FrequencyCounter {
 
     /**
-     * 计数 +1 并返回当前窗口内的累计次数。
+     * 计数 +1，返回当前窗口内的累计次数。
      */
-    public long increment(String key, long windowSeconds) {
-        long now = System.currentTimeMillis();
-        Window window = windows.computeIfAbsent(key, k -> new Window(now));
-        synchronized (window) {
-            if (now - window.windowStartMillis >= windowSeconds * 1000) {
-                window.windowStartMillis = now;
-                window.count = 0;
-            }
-            window.count++;
-            return window.count;
-        }
-    }
+    long increment(String key, long windowSeconds);
 
-    public void reset(String key) {
-        windows.remove(key);
-    }
-
-    private static class Window {
-        private long windowStartMillis;
-        private long count;
-
-        private Window(long windowStartMillis) {
-            this.windowStartMillis = windowStartMillis;
-            this.count = 0;
-        }
-    }
+    void reset(String key);
 }

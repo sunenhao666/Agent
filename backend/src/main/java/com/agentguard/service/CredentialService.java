@@ -8,6 +8,7 @@ import com.agentguard.domain.dto.CredentialVO;
 import com.agentguard.domain.entity.Agent;
 import com.agentguard.domain.entity.Credential;
 import com.agentguard.domain.enums.CredentialStatus;
+import com.agentguard.gateway.GatewayLookupCache;
 import com.agentguard.repository.AgentRepository;
 import com.agentguard.repository.CredentialRepository;
 import com.agentguard.security.SecretHasher;
@@ -32,6 +33,7 @@ public class CredentialService {
     private final CredentialRepository credentialRepository;
     private final AgentRepository agentRepository;
     private final SecretHasher secretHasher;
+    private final GatewayLookupCache lookupCache;
 
     @Transactional(readOnly = true)
     public List<CredentialVO> listByAgent(Long agentId) {
@@ -95,6 +97,7 @@ public class CredentialService {
         credential.setSecretHash(secretHasher.hash(salt, secret));
         credential.setSecretMasked(secretHasher.mask(secret));
         credential = credentialRepository.save(credential);
+        lookupCache.evictCredential(credential.getKeyId());
 
         log.info("凭据 {} 已轮换，宽限期 {} 秒", credential.getKeyId(), graceSeconds);
         return new CredentialCreatedVO(credential.getId(), credential.getAgentId(), credential.getKeyId(), secret,
@@ -113,47 +116,86 @@ public class CredentialService {
         credential.setPreviousSecretHash(null);
         credential.setPreviousExpireAt(null);
         log.info("凭据 {} 已吊销", credential.getKeyId());
+        lookupCache.evictCredential(credential.getKeyId());
         return CredentialVO.from(credentialRepository.save(credential));
     }
 
     @Transactional
     public void delete(Long id) {
-        credentialRepository.delete(load(id));
+        Credential credential = load(id);
+        lookupCache.evictCredential(credential.getKeyId());
+        credentialRepository.delete(credential);
     }
 
     /**
      * 网关 / 令牌接口用：校验 keyId + secret，成功返回凭据。
+     *
+     * <p>热路径先走本地缓存（Caffeine，短 TTL）；只有缓存未命中或校验失败才回源数据库。
+     * 校验失败要回源一次，是因为缓存可能陈旧（刚刚被吊销/轮换），不能因为旧快照误拒合法请求。
      */
     @Transactional
     public Optional<Credential> authenticate(String keyId, String secret) {
         if (keyId == null || secret == null) {
             return Optional.empty();
         }
-        Optional<Credential> optional = credentialRepository.findByKeyId(keyId);
-        if (optional.isEmpty()) {
-            return Optional.empty();
-        }
-        Credential credential = optional.get();
         Instant now = Instant.now();
 
+        Credential credential = lookupCache.getCredential(keyId,
+                k -> credentialRepository.findByKeyId(k).orElse(null));
+        if (credential == null) {
+            return Optional.empty();
+        }
+        if (!validate(credential, secret, now)) {
+            // 可能是缓存陈旧，回源再确认一次
+            Credential fresh = credentialRepository.findByKeyId(keyId).orElse(null);
+            if (fresh == null) {
+                lookupCache.evictCredential(keyId);
+                return Optional.empty();
+            }
+            if (!validate(fresh, secret, now)) {
+                markExpiredIfNeeded(fresh, now);
+                return Optional.empty();
+            }
+            credential = fresh;
+        }
+
+        // lastUsedAt 只做"分钟级"更新，避免每个请求都写库
+        if (credential.getLastUsedAt() == null || credential.getLastUsedAt().plusSeconds(60).isBefore(now)) {
+            Credential persisted = credentialRepository.findByKeyId(keyId).orElse(null);
+            if (persisted != null) {
+                persisted.setLastUsedAt(now);
+                credentialRepository.save(persisted);
+                // 写库后让缓存失效，下一次请求拿到带最新 lastUsedAt 的快照
+                lookupCache.evictCredential(keyId);
+            }
+        }
+        return Optional.of(credential);
+    }
+
+    /**
+     * 纯校验：状态、有效期、secret 是否匹配（含轮换宽限期内的旧 secret）。
+     * 不做任何数据库写入，便于复用在缓存路径和令牌签发路径上。
+     */
+    public boolean validate(Credential credential, String secret, Instant now) {
+        if (credential == null || secret == null) {
+            return false;
+        }
+        if (credential.getStatus() != CredentialStatus.ACTIVE) {
+            return false;
+        }
+        if (credential.getExpiresAt() != null && credential.getExpiresAt().isBefore(now)) {
+            return false;
+        }
+        return matches(credential, secret, now);
+    }
+
+    private void markExpiredIfNeeded(Credential credential, Instant now) {
         if (credential.getStatus() == CredentialStatus.ACTIVE
                 && credential.getExpiresAt() != null && credential.getExpiresAt().isBefore(now)) {
             credential.setStatus(CredentialStatus.EXPIRED);
             credentialRepository.save(credential);
-            return Optional.empty();
+            lookupCache.evictCredential(credential.getKeyId());
         }
-        if (credential.getStatus() != CredentialStatus.ACTIVE) {
-            return Optional.empty();
-        }
-        if (!matches(credential, secret, now)) {
-            return Optional.empty();
-        }
-        // lastUsedAt 只做"分钟级"更新，避免每个请求都写库
-        if (credential.getLastUsedAt() == null || credential.getLastUsedAt().plusSeconds(60).isBefore(now)) {
-            credential.setLastUsedAt(now);
-            credentialRepository.save(credential);
-        }
-        return Optional.of(credential);
     }
 
     private boolean matches(Credential credential, String secret, Instant now) {

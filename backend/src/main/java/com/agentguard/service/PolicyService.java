@@ -10,6 +10,7 @@ import com.agentguard.domain.entity.Policy;
 import com.agentguard.policy.DecisionResult;
 import com.agentguard.policy.PolicyEngine;
 import com.agentguard.policy.PolicyCache;
+import com.agentguard.policy.PolicyInvalidationPublisher;
 import com.agentguard.policy.PolicyRequest;
 import com.agentguard.repository.PolicyRepository;
 import lombok.RequiredArgsConstructor;
@@ -40,6 +41,7 @@ public class PolicyService {
     private final PolicyCache policyCache;
     private final PolicyEngine policyEngine;
     private final AgentService agentService;
+    private final PolicyInvalidationPublisher invalidationPublisher;
 
     @Transactional(readOnly = true)
     public List<PolicyVO> list() {
@@ -58,6 +60,7 @@ public class PolicyService {
         apply(policy, request);
         Policy saved = policyRepository.save(policy);
         policyCache.invalidate();
+        invalidationPublisher.publish("create:" + saved.getId());
         log.info("新增策略 {}（{}）", saved.getName(), saved.getEffect());
         return PolicyVO.from(saved);
     }
@@ -68,6 +71,7 @@ public class PolicyService {
         apply(policy, request);
         Policy saved = policyRepository.save(policy);
         policyCache.invalidate();
+        invalidationPublisher.publish("update:" + id);
         return PolicyVO.from(saved);
     }
 
@@ -77,6 +81,7 @@ public class PolicyService {
         policy.setEnabled(enabled);
         Policy saved = policyRepository.save(policy);
         policyCache.invalidate();
+        invalidationPublisher.publish("enabled:" + id);
         return PolicyVO.from(saved);
     }
 
@@ -84,6 +89,7 @@ public class PolicyService {
     public void delete(Long id) {
         policyRepository.delete(load(id));
         policyCache.invalidate();
+        invalidationPublisher.publish("delete:" + id);
     }
 
     @Transactional(readOnly = true)

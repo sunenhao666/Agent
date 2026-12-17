@@ -1,5 +1,6 @@
 package com.agentguard.security;
 
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -9,8 +10,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 内存版令牌黑名单：key = jti，value = 过期时间，定时清理已过期的条目。
+ * 只适用于单实例；多实例请把 agentguard.security.blacklist-mode 设为 redis。
  */
 @Component
+@ConditionalOnProperty(prefix = "agentguard.security", name = "blacklist-mode", havingValue = "local", matchIfMissing = true)
 public class InMemoryTokenBlacklist implements TokenBlacklist {
 
     private final Map<String, Instant> revoked = new ConcurrentHashMap<>();

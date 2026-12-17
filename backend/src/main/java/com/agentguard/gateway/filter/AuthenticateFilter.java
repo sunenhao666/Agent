@@ -7,6 +7,7 @@ import com.agentguard.domain.enums.CredentialStatus;
 import com.agentguard.gateway.AgentContext;
 import com.agentguard.gateway.FilterResult;
 import com.agentguard.gateway.GatewayFilter;
+import com.agentguard.gateway.GatewayLookupCache;
 import com.agentguard.repository.AgentRepository;
 import com.agentguard.repository.CredentialRepository;
 import com.agentguard.security.JwtService;
@@ -42,6 +43,7 @@ public class AuthenticateFilter implements GatewayFilter {
     private final CredentialRepository credentialRepository;
     private final AgentRepository agentRepository;
     private final JwtService jwtService;
+    private final GatewayLookupCache lookupCache;
 
     @Override
     public int getOrder() {
@@ -75,15 +77,16 @@ public class AuthenticateFilter implements GatewayFilter {
             return reject(ctx, 401, "API Key 无效、已吊销或已过期");
         }
         Credential cred = credential.get();
-        Optional<Agent> agent = agentRepository.findById(cred.getAgentId());
-        if (agent.isEmpty()) {
+        Agent agent = lookupCache.getAgent(cred.getAgentId(),
+                id -> agentRepository.findById(id).orElse(null));
+        if (agent == null) {
             return reject(ctx, 401, "凭据关联的 Agent 不存在");
         }
         ctx.setAuthType("API_KEY");
         ctx.setCredential(cred);
         ctx.setKeyId(cred.getKeyId());
         ctx.setScopes(new LinkedHashSet<>(splitCsv(cred.getScopes())));
-        return checkAgentAndScope(ctx, agent.get());
+        return checkAgentAndScope(ctx, agent);
     }
 
     private FilterResult authenticateBearer(AgentContext ctx, String token) {
@@ -94,21 +97,23 @@ public class AuthenticateFilter implements GatewayFilter {
             return reject(ctx, 401, "访问令牌无效、已过期或已被吊销");
         }
         String keyId = claims.get("keyId", String.class);
-        Credential cred = keyId == null ? null : credentialRepository.findByKeyId(keyId).orElse(null);
+        Credential cred = keyId == null ? null : lookupCache.getCredential(keyId,
+                k -> credentialRepository.findByKeyId(k).orElse(null));
         if (cred == null || cred.getStatus() != CredentialStatus.ACTIVE
                 || (cred.getExpiresAt() != null && cred.getExpiresAt().isBefore(Instant.now()))) {
             return reject(ctx, 401, "令牌对应的凭据已失效");
         }
         Long agentId = claims.get("agentId", Long.class);
-        Optional<Agent> agent = agentId == null ? Optional.empty() : agentRepository.findById(agentId);
-        if (agent.isEmpty()) {
+        Agent agent = agentId == null ? null : lookupCache.getAgent(agentId,
+                id -> agentRepository.findById(id).orElse(null));
+        if (agent == null) {
             return reject(ctx, 401, "令牌关联的 Agent 不存在");
         }
         ctx.setAuthType("BEARER");
         ctx.setCredential(cred);
         ctx.setKeyId(keyId);
         ctx.setScopes(new LinkedHashSet<>(jwtService.readStringList(claims, "scopes")));
-        return checkAgentAndScope(ctx, agent.get());
+        return checkAgentAndScope(ctx, agent);
     }
 
     private FilterResult checkAgentAndScope(AgentContext ctx, Agent agent) {

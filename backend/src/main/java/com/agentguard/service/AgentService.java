@@ -7,6 +7,7 @@ import com.agentguard.domain.dto.AgentVO;
 import com.agentguard.domain.entity.Agent;
 import com.agentguard.domain.enums.AgentStatus;
 import com.agentguard.domain.enums.CredentialStatus;
+import com.agentguard.gateway.GatewayLookupCache;
 import com.agentguard.repository.AgentRepository;
 import com.agentguard.repository.CredentialRepository;
 import jakarta.persistence.criteria.Predicate;
@@ -31,6 +32,7 @@ public class AgentService {
 
     private final AgentRepository agentRepository;
     private final CredentialRepository credentialRepository;
+    private final GatewayLookupCache lookupCache;
 
     @Transactional(readOnly = true)
     public PageResult<AgentVO> query(String keyword, AgentStatus status, int page, int size) {
@@ -91,16 +93,20 @@ public class AgentService {
             throw BizException.conflict("Agent 编码已存在: " + request.code());
         }
         apply(agent, request);
-        return AgentVO.from(agentRepository.save(agent),
+        AgentVO vo = AgentVO.from(agentRepository.save(agent),
                 credentialRepository.countByAgentIdAndStatus(id, CredentialStatus.ACTIVE));
+        lookupCache.evictAgent(id);
+        return vo;
     }
 
     @Transactional
     public AgentVO updateStatus(Long id, AgentStatus status) {
         Agent agent = load(id);
         agent.setStatus(status);
-        return AgentVO.from(agentRepository.save(agent),
+        AgentVO vo = AgentVO.from(agentRepository.save(agent),
                 credentialRepository.countByAgentIdAndStatus(id, CredentialStatus.ACTIVE));
+        lookupCache.evictAgent(id);
+        return vo;
     }
 
     @Transactional
@@ -111,6 +117,7 @@ public class AgentService {
             throw BizException.conflict("该 Agent 下仍有凭据，请先吊销并删除凭据");
         }
         agentRepository.delete(agent);
+        lookupCache.evictAgent(id);
     }
 
     private static void apply(Agent agent, AgentSaveRequest request) {

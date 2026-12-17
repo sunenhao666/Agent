@@ -27,15 +27,41 @@ spring:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
       port: ${REDIS_PORT:6379}
+      timeout: 2s
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:127.0.0.1:9092}
+    producer:
+      acks: all
+      retries: 3
+      properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+        compression.type: lz4
+        linger.ms: 20
+        batch.size: 65536
+    consumer:
+      group-id: ${AGENTGUARD_AUDIT_GROUP:agentguard-audit-consumer}
+      auto-offset-reset: earliest
+      max-poll-records: 500
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
   health:
     redis:
       enabled: false
+  tracing:
+    enabled: true
+    sampling:
+      probability: 1.0
+  otlp:
+    tracing:
+      endpoint: ${OTLP_ENDPOINT:http://127.0.0.1:4318/v1/traces}
+  metrics:
+    tags:
+      application: agent-guard
 
 springdoc:
   api-docs:
@@ -50,8 +76,11 @@ agentguard:
     admin-token-ttl-seconds: 86400
     agent-token-ttl-seconds: 300
   ratelimit:
-    # local = 单机令牌桶；redis = 分布式固定窗口（需启动 Redis）
-    mode: local
+    # local = 单机令牌桶；redis = 分布式滑动窗口（需启动 Redis）
+    mode: ${AGENTGUARD_RATELIMIT_MODE:local}
+  security:
+    # local = 进程内黑名单；redis = 多实例共享（需启动 Redis）
+    blacklist-mode: ${AGENTGUARD_BLACKLIST_MODE:local}
   gateway:
     connect-timeout-ms: 3000
     read-timeout-ms: 8000
@@ -63,6 +92,38 @@ agentguard:
     # 时间窗口内累计越权次数达到阈值，自动熔断该 Agent
     auto-suspend-denied-attempts: 10
     auto-suspend-window-seconds: 300
+    # local | redis：频率计数外置后，多实例共享"高频/越权"判定
+    counter-mode: ${AGENTGUARD_COUNTER_MODE:local}
+  cache:
+    enabled: true
+    resource-ttl-seconds: 60
+    credential-ttl-seconds: 5
+    agent-ttl-seconds: 5
+  policy:
+    broadcast:
+      # 多实例部署时开启：策略变更通过 Redis pub/sub 广播失效
+      enabled: ${AGENTGUARD_POLICY_BROADCAST:false}
+      channel: agentguard:policy:invalidate
+  audit:
+    # db = 异步线程池直写；kafka = 投递消息队列 + 批量入库（需启动 Kafka）
+    mode: ${AGENTGUARD_AUDIT_MODE:db}
+    topic: agentguard.audit
+    group-id: agentguard-audit-consumer
+    batch-size: 200
+    chain-partitions: 1
+  approval:
+    ttl-seconds: 900
+  mcp:
+    enabled: true
+    server-name: agentguard-mcp
+    server-version: 1.0.0
+  llm:
+    # 真实 Agent 演示：需要提供 DEEPSEEK_API_KEY 环境变量
+    enabled: ${AGENTGUARD_LLM_ENABLED:false}
+    base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
+    api-key: ${DEEPSEEK_API_KEY:}
+    model: ${DEEPSEEK_MODEL:deepseek-chat}
+    max-rounds: 6
   seed:
     enabled: true
   # 演示资源的上游地址前缀（演示上游服务就在本进程里）

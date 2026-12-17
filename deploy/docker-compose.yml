@@ -1,8 +1,11 @@
-version: "3.8"
+name: agentguard
 
-# 可选基础设施：想用 MySQL 持久化 + Redis 分布式限流时启动
-#   docker compose -f deploy/docker-compose.yml up -d
-#   powershell -ExecutionPolicy Bypass -File .\start.ps1 -Profile mysql
+# 完整集群拓扑：MySQL + Redis + Kafka + 两个 AgentGuard 实例 + Nginx 负载均衡
+#   docker compose -f deploy/docker-compose.yml up -d --build
+#   访问 http://localhost （Nginx 会把请求轮询到 app1 / app2）
+#
+# 只想起基础设施、本地跑后端时：
+#   docker compose -f deploy/docker-compose.yml up -d mysql redis kafka
 services:
   mysql:
     image: mysql:8.0
@@ -13,7 +16,8 @@ services:
       MYSQL_DATABASE: agentguard
       TZ: Asia/Shanghai
     ports:
-      - "3306:3306"
+      # 宿主 3306 常被本机 MySQL 占用，这里映射到 3307
+      - "3307:3306"
     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     volumes:
       - mysql-data:/var/lib/mysql
@@ -31,7 +35,104 @@ services:
       - "6379:6379"
     volumes:
       - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Kafka（KRaft 模式，不需要 ZooKeeper）
+  kafka:
+    image: apache/kafka:3.8.0
+    container_name: agentguard-kafka
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://127.0.0.1:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: 4
+    ports:
+      - "29092:29092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  app1: &app
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: agentguard:2.0.0
+    container_name: agentguard-app1
+    restart: unless-stopped
+    environment:
+      INSTANCE_ID: app1
+      SPRING_PROFILES_ACTIVE: mysql
+      MYSQL_HOST: mysql
+      REDIS_HOST: redis
+      KAFKA_BOOTSTRAP: kafka:9092
+      # 分布式状态全部外置：限流 / 风控计数 / 令牌黑名单 / 策略广播 / 审计管道
+      AGENTGUARD_RATELIMIT_MODE: redis
+      AGENTGUARD_COUNTER_MODE: redis
+      AGENTGUARD_BLACKLIST_MODE: redis
+      AGENTGUARD_POLICY_BROADCAST: "true"
+      AGENTGUARD_AUDIT_MODE: kafka
+      AGENTGUARD_JWT_SECRET: agentguard-cluster-demo-secret-please-change-2026
+      AGENTGUARD_DEMO_BASE_URL: http://127.0.0.1:8080
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8081:8080"
+
+  app2:
+    <<: *app
+    container_name: agentguard-app2
+    environment:
+      INSTANCE_ID: app2
+      SPRING_PROFILES_ACTIVE: mysql
+      MYSQL_HOST: mysql
+      REDIS_HOST: redis
+      KAFKA_BOOTSTRAP: kafka:9092
+      AGENTGUARD_RATELIMIT_MODE: redis
+      AGENTGUARD_COUNTER_MODE: redis
+      AGENTGUARD_BLACKLIST_MODE: redis
+      AGENTGUARD_POLICY_BROADCAST: "true"
+      AGENTGUARD_AUDIT_MODE: kafka
+      AGENTGUARD_JWT_SECRET: agentguard-cluster-demo-secret-please-change-2026
+      AGENTGUARD_DEMO_BASE_URL: http://127.0.0.1:8080
+    ports:
+      - "8082:8080"
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: agentguard-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - app1
+      - app2
 
 volumes:
   mysql-data:
   redis-data:
+  kafka-data:

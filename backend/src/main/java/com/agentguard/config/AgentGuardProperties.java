@@ -20,6 +20,12 @@ public class AgentGuardProperties {
     private Gateway gateway = new Gateway();
     private Risk risk = new Risk();
     private Seed seed = new Seed();
+    private Cache cache = new Cache();
+    private Policy policy = new Policy();
+    private Audit audit = new Audit();
+    private Approval approval = new Approval();
+    private Mcp mcp = new Mcp();
+    private Llm llm = new Llm();
 
     @Getter
     @Setter
@@ -51,11 +57,74 @@ public class AgentGuardProperties {
         private int highFrequencyPerMinute = 600;
         private int autoSuspendDeniedAttempts = 10;
         private int autoSuspendWindowSeconds = 300;
+        /** local | redis */
+        private String counterMode = "local";
     }
 
     @Getter
     @Setter
     public static class Seed {
         private boolean enabled = true;
+    }
+
+    /** 网关热路径查询缓存 */
+    @Getter
+    @Setter
+    public static class Cache {
+        private boolean enabled = true;
+        private int resourceTtlSeconds = 60;
+        private int credentialTtlSeconds = 5;
+        private int agentTtlSeconds = 5;
+    }
+
+    @Getter
+    @Setter
+    public static class Policy {
+        private Broadcast broadcast = new Broadcast();
+
+        @Getter
+        @Setter
+        public static class Broadcast {
+            /** 是否用 Redis pub/sub 广播策略失效（多实例部署必须开启） */
+            private boolean enabled = false;
+            private String channel = "agentguard:policy:invalidate";
+        }
+    }
+
+    @Getter
+    @Setter
+    public static class Audit {
+        /** db（同步直写）| kafka（投递到消息队列，异步批量入库） */
+        private String mode = "db";
+        private String topic = "agentguard.audit";
+        private String groupId = "agentguard-audit-consumer";
+        private int batchSize = 200;
+        /** 审计哈希链的分区数（本地模式固定为 1） */
+        private int chainPartitions = 1;
+    }
+
+    @Getter
+    @Setter
+    public static class Approval {
+        /** 审批单有效期（秒） */
+        private int ttlSeconds = 900;
+    }
+
+    @Getter
+    @Setter
+    public static class Mcp {
+        private boolean enabled = true;
+        private String serverName = "agentguard-mcp";
+        private String serverVersion = "1.0.0";
+    }
+
+    @Getter
+    @Setter
+    public static class Llm {
+        private boolean enabled = false;
+        private String baseUrl = "https://api.deepseek.com";
+        private String apiKey = "";
+        private String model = "deepseek-chat";
+        private int maxRounds = 6;
     }
 }

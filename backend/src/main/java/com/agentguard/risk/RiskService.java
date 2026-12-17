@@ -72,6 +72,7 @@ public class RiskService {
     private final AgentRepository agentRepository;
     private final FrequencyCounter frequencyCounter;
     private final AgentGuardProperties properties;
+    private final com.agentguard.gateway.GatewayLookupCache lookupCache;
 
     /**
      * 对一次网关调用做风险识别。
@@ -153,6 +154,7 @@ public class RiskService {
             if (agent != null && agent.getStatus() == AgentStatus.ACTIVE) {
                 agent.setStatus(AgentStatus.SUSPENDED);
                 agentRepository.save(agent);
+                lookupCache.evictAgent(agentId);
                 frequencyCounter.reset("denied:" + agentId);
                 log.warn("Agent {} 越权次数过多，已自动熔断", agent.getCode());
                 recordEvent(agentId, agentName, "AGENT_AUTO_SUSPENDED", RiskLevel.CRITICAL,

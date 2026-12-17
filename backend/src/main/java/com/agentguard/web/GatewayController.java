@@ -1,5 +1,6 @@
 package com.agentguard.web;
 
+import com.agentguard.config.InstanceInfo;
 import com.agentguard.gateway.GatewayService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -36,6 +37,11 @@ public class GatewayController {
     public ResponseEntity<String> proxy(@PathVariable String resourceCode, HttpServletRequest request)
             throws IOException {
         byte[] body = request.getInputStream().readAllBytes();
-        return gatewayService.handle(request, resourceCode, body);
+        ResponseEntity<String> response = gatewayService.handle(request, resourceCode, body);
+        // 回带实例标识：多实例验证（全局限流、策略一致性）时靠它判断请求落在哪个节点
+        return ResponseEntity.status(response.getStatusCode())
+                .headers(response.getHeaders())
+                .header("X-AgentGuard-Instance", InstanceInfo.id())
+                .body(response.getBody());
     }
 }
