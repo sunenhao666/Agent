@@ -116,4 +116,52 @@ class LlmProviderRegistryTest {
 
         assertThat(registry(llm).resolve("anthropic", null).isAnthropic()).isTrue();
     }
+
+    @Test
+    @DisplayName("默认供应商没配密钥时自动回退到已配置的供应商（不再写死 deepseek）")
+    void fallsBackToConfiguredProviderWhenDefaultIsUnusable() {
+        AgentGuardProperties.Llm llm = new AgentGuardProperties.Llm();
+        llm.setDefaultProvider("deepseek");           // 默认指向 deepseek，但用户只配了 openai 的 key
+        Map<String, AgentGuardProperties.Llm.Provider> providers = new LinkedHashMap<>();
+        providers.put("deepseek", provider("https://api.deepseek.com", "", "deepseek-chat"));
+        providers.put("openai", provider("https://api.openai.com/v1", "sk-openai", "gpt-4o-mini"));
+        llm.setProviders(providers);
+
+        LlmProviderRegistry registry = registry(llm);
+
+        assertThat(registry.resolve(null, null).name()).isEqualTo("openai");
+        assertThat(registry.list()).filteredOn(LlmProviderRegistry.ProviderInfo::isDefault)
+                .extracting(LlmProviderRegistry.ProviderInfo::name).containsExactly("openai");
+        // 显式点名没配 key 的供应商仍然要报错，不能偷偷换成别人
+        assertThatThrownBy(() -> registry.resolve("deepseek", null))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("未配置 API Key");
+    }
+
+    @Test
+    @DisplayName("一个可用供应商都没有：报\"未配置任何可用供应商\"，而不是点名某家厂商")
+    void noProviderConfigured() {
+        AgentGuardProperties.Llm llm = new AgentGuardProperties.Llm();
+        llm.setProviders(Map.of("deepseek", provider("https://api.deepseek.com", "", "deepseek-chat")));
+
+        LlmProviderRegistry registry = registry(llm);
+
+        assertThat(registry.enabled()).isFalse();
+        assertThatThrownBy(() -> registry.resolve(null, null))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("未配置任何可用的模型供应商");
+    }
+
+    @Test
+    @DisplayName("不写死厂商名：没设 default-provider 时用第一个已配置的供应商")
+    void blankDefaultProviderUsesFirstConfigured() {
+        AgentGuardProperties.Llm llm = new AgentGuardProperties.Llm();
+        llm.setDefaultProvider(null);
+        Map<String, AgentGuardProperties.Llm.Provider> providers = new LinkedHashMap<>();
+        providers.put("moonshot", provider("https://api.moonshot.cn/v1", "sk-kimi", "moonshot-v1-8k"));
+        providers.put("zhipu", provider("https://open.bigmodel.cn/api/paas/v4", "sk-glm", "glm-4-plus"));
+        llm.setProviders(providers);
+
+        assertThat(registry(llm).resolve(null, null).name()).isEqualTo("moonshot");
+    }
 }

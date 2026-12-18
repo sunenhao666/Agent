@@ -33,15 +33,22 @@ import java.util.Map;
 @Slf4j
 public class DashboardService {
 
-    private static final DateTimeFormatter HOUR_FMT =
-            DateTimeFormatter.ofPattern("MM-dd HH:00").withZone(ZoneId.of("Asia/Shanghai"));
-
     private final AuditLogRepository auditLogRepository;
     private final AgentRepository agentRepository;
     private final ToolResourceRepository resourceRepository;
     private final CredentialService credentialService;
     private final PolicyService policyService;
     private final RiskService riskService;
+    private final com.agentguard.config.AgentGuardProperties properties;
+
+    /** 趋势图按小时分桶的键格式，时区取配置（默认 Asia/Shanghai），不写死 */
+    private DateTimeFormatter hourFmt;
+
+    @jakarta.annotation.PostConstruct
+    void initFormatter() {
+        hourFmt = DateTimeFormatter.ofPattern("MM-dd HH:00")
+                .withZone(ZoneId.of(properties.getPolicy().getZoneId()));
+    }
 
     @Transactional(readOnly = true)
     public DashboardVO overview(int hours) {
@@ -66,7 +73,7 @@ public class DashboardService {
         Map<String, long[]> buckets = new LinkedHashMap<>();
         Instant cursor = since.truncatedTo(ChronoUnit.HOURS);
         while (!cursor.isAfter(now)) {
-            buckets.put(HOUR_FMT.format(cursor), new long[]{0, 0});
+            buckets.put(hourFmt.format(cursor), new long[]{0, 0});
             cursor = cursor.plus(1, ChronoUnit.HOURS);
         }
         for (Object[] row : rows) {
@@ -74,7 +81,7 @@ public class DashboardService {
             if (createdAt == null) {
                 continue;
             }
-            String key = HOUR_FMT.format(createdAt.truncatedTo(ChronoUnit.HOURS));
+            String key = hourFmt.format(createdAt.truncatedTo(ChronoUnit.HOURS));
             long[] counter = buckets.computeIfAbsent(key, k -> new long[]{0, 0});
             counter[0]++;
             if (row[1] == Decision.DENY) {

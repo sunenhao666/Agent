@@ -89,6 +89,12 @@ services:
       AGENTGUARD_BLACKLIST_MODE: redis
       AGENTGUARD_POLICY_BROADCAST: "true"
       AGENTGUARD_AUDIT_MODE: kafka
+      # 分链数必须与 Kafka topic 分区数一致（下面 KAFKA_NUM_PARTITIONS: 4），
+      # 否则所有消息 key 相同 → 全落一个分区，4 个分区只用 1 个
+      AGENTGUARD_AUDIT_CHAIN_PARTITIONS: 4
+      # 演示集群显式打开演示数据（mysql profile 默认关闭，因为它含公开口令）
+      AGENTGUARD_SEED_ENABLED: "true"
+      # 演示用密钥，生产必须换成随机值
       AGENTGUARD_JWT_SECRET: agentguard-cluster-demo-secret-please-change-2026
       AGENTGUARD_DEMO_BASE_URL: http://127.0.0.1:8080
       # 可观测性：指标走 Prometheus 抓取，链路走 OTLP 打到 Jaeger
@@ -118,6 +124,8 @@ services:
       AGENTGUARD_BLACKLIST_MODE: redis
       AGENTGUARD_POLICY_BROADCAST: "true"
       AGENTGUARD_AUDIT_MODE: kafka
+      AGENTGUARD_AUDIT_CHAIN_PARTITIONS: 4
+      AGENTGUARD_SEED_ENABLED: "true"
       AGENTGUARD_JWT_SECRET: agentguard-cluster-demo-secret-please-change-2026
       AGENTGUARD_DEMO_BASE_URL: http://127.0.0.1:8080
       MANAGEMENT_TRACING_ENABLED: "true"

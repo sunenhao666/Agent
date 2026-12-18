@@ -1,11 +1,11 @@
 package com.agentguard.policy;
 
 import com.agentguard.common.JsonUtils;
+import com.agentguard.config.AgentGuardProperties;
 import com.agentguard.domain.entity.Policy;
 import com.agentguard.domain.enums.Decision;
 import com.agentguard.domain.enums.PolicyEffect;
 import com.agentguard.domain.enums.SubjectType;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -33,12 +33,18 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class PolicyEngine {
 
-    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
-
     private final PolicyCache policyCache;
+    /** 时间窗条件按这个时区解释；可配置，跨时区部署时不用改代码 */
+    private final ZoneId zone;
+
+    public PolicyEngine(PolicyCache policyCache, AgentGuardProperties properties) {
+        this.policyCache = policyCache;
+        String zoneId = properties == null || properties.getPolicy().getZoneId() == null
+                ? "Asia/Shanghai" : properties.getPolicy().getZoneId();
+        this.zone = ZoneId.of(zoneId);
+    }
 
     public DecisionResult evaluate(PolicyRequest request) {
         return evaluate(policyCache.enabledPolicies(), request);
@@ -148,7 +154,7 @@ public class PolicyEngine {
             return true;
         }
         Instant at = request.at() == null ? Instant.now() : request.at();
-        ZonedDateTime time = at.atZone(ZONE);
+        ZonedDateTime time = at.atZone(zone);
 
         if (conditions.daysOfWeek() != null && !conditions.daysOfWeek().isEmpty()
                 && !conditions.daysOfWeek().contains(time.getDayOfWeek().getValue())) {

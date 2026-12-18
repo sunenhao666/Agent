@@ -72,6 +72,29 @@ class McpServerIntegrationTest {
         // 越权资源不应该出现在工具列表里（可见性收敛；真正的拦截仍在网关）
         assertThat(names).doesNotContain("order.cancel", "payment.refund", "file.delete");
         assertThat(tools.get(0).path("inputSchema").path("type").asText()).isEqualTo("object");
+
+        // 资源上配了真实入参 schema：模型能按字段名传参，而不是只能猜一个 payload
+        JsonNode weather = null;
+        for (JsonNode tool : tools) {
+            if ("weather.query".equals(tool.path("name").asText())) {
+                weather = tool;
+            }
+        }
+        assertThat(weather).isNotNull();
+        assertThat(weather.path("inputSchema").path("properties").path("city").path("type").asText())
+                .isEqualTo("string");
+        assertThat(weather.path("inputSchema").path("required").toString()).contains("city");
+    }
+
+    @Test
+    @DisplayName("tools/call：模型按 schema 字段名传参（不带 payload 包装）也能正确转发")
+    void toolsCallWithSchemaStyleArguments() {
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\","
+                + "\"params\":{\"name\":\"weather.query\",\"arguments\":{\"city\":\"Shenzhen\"}}}";
+        ResponseEntity<JsonNode> response = rpc(body, CS_KEY);
+        JsonNode result = response.getBody().path("result");
+        assertThat(result.path("isError").asBoolean()).isFalse();
+        assertThat(result.path("content").get(0).path("text").asText()).contains("Shenzhen");
     }
 
     @Test

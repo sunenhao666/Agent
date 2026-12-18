@@ -18,6 +18,8 @@ public record ResourceSaveRequest(
         Boolean requireApproval,
         String tags,
         String description,
+        /** 可选：入参 JSON Schema（MCP / LLM function calling 用），必须是合法 JSON 对象 */
+        String inputSchemaJson,
         Boolean enabled
 ) {
 }

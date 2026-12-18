@@ -132,9 +132,10 @@ class LlmAgentLoopTest {
     }
 
     @Test
-    @DisplayName("供应商列表可查询，且不会泄露密钥")
+    @DisplayName("供应商列表可查询（仅管理员），且不会泄露密钥")
     void providersEndpointListsConfiguredProviders() {
-        ResponseEntity<JsonNode> response = rest.getForEntity("/api/agent/providers", JsonNode.class);
+        ResponseEntity<JsonNode> response = rest.exchange("/api/agent/providers", HttpMethod.GET,
+                new HttpEntity<>(adminHeaders()), JsonNode.class);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         JsonNode providers = response.getBody().path("data");
@@ -150,6 +151,22 @@ class LlmAgentLoopTest {
         assertThat(mock.path("isDefault").asBoolean()).isTrue();
         // 响应里绝不能出现密钥
         assertThat(response.getBody().toString()).doesNotContain("sk-mock");
+    }
+
+    @Test
+    @DisplayName("供应商列表不对匿名开放：它会暴露平台接了哪些模型")
+    void providersEndpointRequiresAdmin() {
+        ResponseEntity<JsonNode> response = rest.getForEntity("/api/agent/providers", JsonNode.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
+
+    private HttpHeaders adminHeaders() {
+        ResponseEntity<JsonNode> login = rest.postForEntity("/api/admin/auth/login",
+                Map.of("username", "admin", "password", "Admin@123"), JsonNode.class);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(login.getBody().path("data").path("accessToken").asText());
+        return headers;
     }
 
     @Test

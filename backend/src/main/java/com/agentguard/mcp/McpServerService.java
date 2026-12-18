@@ -185,7 +185,28 @@ public class McpServerService {
         throw BizException.unauthorized("tools/list 需要携带 Agent 凭据：X-Agent-Key（ak:sk）或 Authorization: Bearer <token>");
     }
 
+    /**
+     * 工具入参 schema。
+     *
+     * <p>优先用资源上配置的 {@code inputSchemaJson}（这样模型才知道每个工具该传什么字段）；
+     * 没配就退化成通用的 {@code payload} 兜底 schema —— 兜底只能保证"能调通"，
+     * 模型只能靠 description 猜参数，工具一多就会传错。
+     */
     private Map<String, Object> inputSchema(ToolResource resource) {
+        String json = resource.getInputSchemaJson();
+        if (json != null && !json.isBlank()) {
+            try {
+                Object parsed = JsonUtils.mapper().readValue(json, Object.class);
+                if (parsed instanceof Map<?, ?> map) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> schema = (Map<String, Object>) map;
+                    return schema;
+                }
+                log.warn("资源 {} 的 inputSchemaJson 不是 JSON 对象，改用兜底 schema", resource.getCode());
+            } catch (Exception e) {
+                log.warn("资源 {} 的 inputSchemaJson 解析失败，改用兜底 schema: {}", resource.getCode(), e.getMessage());
+            }
+        }
         Map<String, Object> schema = new LinkedHashMap<>();
         schema.put("type", "object");
         Map<String, Object> properties = new LinkedHashMap<>();
@@ -211,7 +232,10 @@ public class McpServerService {
         @SuppressWarnings("unchecked")
         Map<String, Object> arguments = params.get("arguments") instanceof Map<?, ?> m
                 ? (Map<String, Object>) m : Map.of();
-        Object payload = arguments.get("payload");
+        // 兼容两种入参风格：
+        //   1) 资源配了真实 schema（模型按字段名传，如 {"city":"Beijing"}）→ 整个 arguments 就是请求体；
+        //   2) 资源没配 schema（兜底 schema 只有 payload）→ 取 arguments.payload。
+        Object payload = arguments.containsKey("payload") ? arguments.get("payload") : arguments;
         String body = payload == null ? "{}" : (payload instanceof String s ? s : JsonUtils.toJson(payload));
 
         AgentContext ctx = new AgentContext();

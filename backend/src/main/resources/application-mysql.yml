@@ -14,3 +14,13 @@ spring:
   h2:
     console:
       enabled: false
+
+# 持久化环境与"开箱演示"必须区分开：下面两项默认值与内存库模式不同。
+agentguard:
+  seed:
+    # 演示数据含公开口令管理员与固定 Agent secret，持久化库默认不灌；
+    # 需要演示时用 AGENTGUARD_SEED_ENABLED=true 显式打开
+    enabled: false
+  jwt:
+    # 密钥仍是仓库内置演示值就拒绝启动，必须设置 AGENTGUARD_JWT_SECRET
+    require-explicit-secret: true

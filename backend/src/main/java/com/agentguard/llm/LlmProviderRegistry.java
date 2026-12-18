@@ -57,13 +57,18 @@ public class LlmProviderRegistry {
         });
 
         // 向后兼容：旧的三件套配置
-        String legacyName = llm.getDefaultProvider() == null || llm.getDefaultProvider().isBlank()
-                ? "deepseek" : llm.getDefaultProvider().toLowerCase();
-        if (!providers.containsKey(legacyName)
-                && llm.getApiKey() != null && !llm.getApiKey().isBlank()) {
-            providers.put(legacyName, new LlmProviderConfig(legacyName, LlmProviderConfig.PROTOCOL_OPENAI,
-                    llm.getBaseUrl(), llm.getApiKey(), llm.getModel(), defaultTemperature, null));
-            log.info("由旧版 agentguard.llm.* 配置注册供应商 {}", legacyName);
+        String legacyName = normalize(llm.getDefaultProvider());
+        if (legacyName == null) {
+            legacyName = "default";
+        }
+        if (!providers.containsKey(legacyName) && llm.getApiKey() != null && !llm.getApiKey().isBlank()) {
+            if (llm.getBaseUrl() == null || llm.getBaseUrl().isBlank()) {
+                log.warn("旧版 agentguard.llm.api-key 已配置，但缺少 base-url，忽略该供应商");
+            } else {
+                providers.put(legacyName, new LlmProviderConfig(legacyName, LlmProviderConfig.PROTOCOL_OPENAI,
+                        llm.getBaseUrl(), llm.getApiKey(), llm.getModel(), defaultTemperature, null));
+                log.info("由旧版 agentguard.llm.* 配置注册供应商 {}", legacyName);
+            }
         }
 
         List<String> ready = providers.values().stream().filter(LlmProviderConfig::configured)
@@ -81,9 +86,38 @@ public class LlmProviderRegistry {
                 || providers.values().stream().anyMatch(LlmProviderConfig::configured);
     }
 
+    /**
+     * 解析"默认供应商"。
+     *
+     * <p>规则（按顺序）：
+     * <ol>
+     *     <li>配置里显式指定了 default-provider，且它已配置密钥 → 用它；</li>
+     *     <li>否则回退到<b>第一个已配置密钥的供应商</b>，并打 WARN；</li>
+     *     <li>一个可用的都没有 → 返回配置里的名字（仅用于报错文案）。</li>
+     * </ol>
+     *
+     * <p>第 2 条是刻意设计的：早期版本这里写死 "deepseek"，
+     * 结果"只配了 OPENAI_API_KEY、没设默认供应商"的用户会收到"供应商 deepseek 未配置 API Key"，
+     * 而 openai 其实已经配好了 —— 配置默认值不能假设用户用的是哪一家。
+     */
     public String defaultProviderName() {
-        String name = properties.getLlm().getDefaultProvider();
-        return name == null || name.isBlank() ? "deepseek" : name.toLowerCase();
+        String configured = normalize(properties.getLlm().getDefaultProvider());
+        if (configured != null) {
+            LlmProviderConfig config = providers.get(configured);
+            if (config != null && config.configured()) {
+                return configured;
+            }
+        }
+        for (LlmProviderConfig config : providers.values()) {
+            if (config.configured()) {
+                if (configured != null) {
+                    log.warn("默认供应商 {} 未配置密钥或不存在，自动回退到已配置的供应商 {}",
+                            configured, config.name());
+                }
+                return config.name();
+            }
+        }
+        return configured;
     }
 
     /** 列出所有供应商（含未配置密钥的，方便前端/自诊断展示） */
@@ -102,7 +136,12 @@ public class LlmProviderRegistry {
      * @param modelOverride 可选：覆盖该供应商的默认模型
      */
     public LlmProviderConfig resolve(String name, String modelOverride) {
-        String key = name == null || name.isBlank() ? defaultProviderName() : name.trim().toLowerCase();
+        boolean explicit = name != null && !name.isBlank();
+        String key = explicit ? name.trim().toLowerCase() : defaultProviderName();
+        if (key == null) {
+            throw BizException.badRequest("未配置任何可用的模型供应商，请设置任一供应商的 API Key 环境变量"
+                    + "（例如 DEEPSEEK_API_KEY / OPENAI_API_KEY / DASHSCOPE_API_KEY）");
+        }
         LlmProviderConfig config = providers.get(key);
         if (config == null) {
             throw BizException.badRequest("未知的模型供应商: " + key
@@ -110,12 +149,23 @@ public class LlmProviderRegistry {
         }
         LlmProviderConfig resolved = config.withModel(modelOverride);
         if (resolved.apiKey() == null || resolved.apiKey().isBlank()) {
-            throw BizException.badRequest("供应商 " + key + " 未配置 API Key，请设置对应的环境变量");
+            throw BizException.badRequest("供应商 " + key + " 未配置 API Key，请设置对应的环境变量"
+                    + "（可用的供应商: " + readyNames() + "）");
         }
         if (resolved.model() == null || resolved.model().isBlank()) {
             throw BizException.badRequest("供应商 " + key + " 未配置模型名，请在请求里传 model 或在配置里补全");
         }
         return resolved;
+    }
+
+    private String readyNames() {
+        List<String> ready = providers.values().stream().filter(LlmProviderConfig::configured)
+                .map(LlmProviderConfig::name).toList();
+        return ready.isEmpty() ? "无" : String.join(", ", ready);
+    }
+
+    private static String normalize(String name) {
+        return name == null || name.isBlank() ? null : name.trim().toLowerCase();
     }
 
     /** 供前端/自诊断展示的供应商信息（不含密钥） */

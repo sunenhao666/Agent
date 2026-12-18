@@ -42,11 +42,13 @@ spring:
         linger.ms: 20
         batch.size: 65536
     consumer:
-      group-id: ${AGENTGUARD_AUDIT_GROUP:agentguard-audit-consumer}
+      # 注意：消费组名以 agentguard.audit.group-id 为准（@KafkaListener 显式指定），
+      # 这里不要重复配，否则会出现"改了环境变量却不生效"的两套配置。
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       auto-offset-reset: earliest
-      max-poll-records: 500
+      # 真正的批量大小在这里（原先另配的 agentguard.audit.batch-size 从没被任何代码读取）
+      max-poll-records: ${AGENTGUARD_AUDIT_BATCH_SIZE:500}
 
 management:
   endpoints:
@@ -77,6 +79,8 @@ agentguard:
   jwt:
     # 生产环境务必通过环境变量覆盖：AGENTGUARD_JWT_SECRET
     secret: ${AGENTGUARD_JWT_SECRET:agentguard-demo-secret-key-please-change-in-production-2026}
+    # 为 true 时，密钥仍是上面这个内置演示值就拒绝启动（mysql profile 已开启）
+    require-explicit-secret: ${AGENTGUARD_JWT_REQUIRE_EXPLICIT_SECRET:false}
     admin-token-ttl-seconds: 86400
     agent-token-ttl-seconds: 300
   ratelimit:
@@ -85,6 +89,8 @@ agentguard:
   security:
     # local = 进程内黑名单；redis = 多实例共享（需启动 Redis）
     blacklist-mode: ${AGENTGUARD_BLACKLIST_MODE:local}
+    # CORS 允许的来源；默认 * 仅为本地演示，生产必须收敛成具体域名
+    allowed-origin-patterns: ${AGENTGUARD_ALLOWED_ORIGINS:*}
   gateway:
     connect-timeout-ms: 3000
     read-timeout-ms: 8000
@@ -98,12 +104,16 @@ agentguard:
     auto-suspend-window-seconds: 300
     # local | redis：频率计数外置后，多实例共享"高频/越权"判定
     counter-mode: ${AGENTGUARD_COUNTER_MODE:local}
+    # 追加的注入特征正则（内置 13 条之外），不用改代码就能补规则
+    extra-injection-patterns: []
   cache:
     enabled: true
     resource-ttl-seconds: 60
     credential-ttl-seconds: 5
     agent-ttl-seconds: 5
   policy:
+    # 策略时间窗条件（startTime/endTime/daysOfWeek）按这个时区解释
+    zone-id: ${AGENTGUARD_POLICY_ZONE_ID:Asia/Shanghai}
     broadcast:
       # 多实例部署时开启：策略变更通过 Redis pub/sub 广播失效
       enabled: ${AGENTGUARD_POLICY_BROADCAST:false}
@@ -112,9 +122,9 @@ agentguard:
     # db = 异步线程池直写；kafka = 投递消息队列 + 批量入库（需启动 Kafka）
     mode: ${AGENTGUARD_AUDIT_MODE:db}
     topic: agentguard.audit
-    group-id: agentguard-audit-consumer
-    batch-size: 200
-    chain-partitions: 1
+    group-id: ${AGENTGUARD_AUDIT_GROUP:agentguard-audit-consumer}
+    # 必须与 Kafka topic 的分区数一致（compose 里是 4），否则所有消息会落进同一分区
+    chain-partitions: ${AGENTGUARD_AUDIT_CHAIN_PARTITIONS:1}
   approval:
     ttl-seconds: 900
   mcp:
@@ -124,6 +134,7 @@ agentguard:
   llm:
     # 真实 Agent 演示：配置任一供应商的 API Key 即可（密钥只走环境变量，不进仓库）
     enabled: ${AGENTGUARD_LLM_ENABLED:false}
+    # 默认供应商；留空或它没配密钥时，自动回退到"第一个已配置密钥的供应商"
     default-provider: ${AGENTGUARD_LLM_DEFAULT_PROVIDER:deepseek}
     max-rounds: 6
     temperature: 0.2
@@ -177,7 +188,11 @@ agentguard:
         model: ${ANTHROPIC_MODEL:claude-3-5-sonnet-latest}
         max-tokens: 2048
   seed:
-    enabled: true
+    # 演示数据（公开口令的管理员 + 固定 Agent secret）：默认只在内存库开启；
+    # mysql profile 里默认关闭，演示集群用 AGENTGUARD_SEED_ENABLED=true 显式打开
+    enabled: ${AGENTGUARD_SEED_ENABLED:true}
+    admin-password: ${AGENTGUARD_SEED_ADMIN_PASSWORD:Admin@123}
+    auditor-password: ${AGENTGUARD_SEED_AUDITOR_PASSWORD:Audit@123}
   # 演示资源的上游地址前缀（演示上游服务就在本进程里）
   demo:
     base-url: http://127.0.0.1:${server.port:8080}

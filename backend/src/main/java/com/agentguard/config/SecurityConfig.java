@@ -5,6 +5,8 @@ import com.agentguard.common.ErrorCode;
 import com.agentguard.common.JsonUtils;
 import com.agentguard.security.AdminJwtFilter;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -29,9 +31,16 @@ import java.util.List;
  *
  * <p>只有 /api/admin/** 需要管理台令牌；网关 /gw/** 用自己的 Agent 鉴权链路（不走 Spring Security），
  * 前端静态资源与登录接口放行。
+ *
+ * <p>授权规则遵循"默认拒绝"：先显式列出放行入口，再对 /api/** 兜底 denyAll，
+ * 这样新增一个接口如果忘了加规则，默认是 403 而不是"公开可访问"。
  */
+@Slf4j
 @Configuration
+@RequiredArgsConstructor
 public class SecurityConfig {
+
+    private final AgentGuardProperties properties;
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -57,10 +66,20 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/admin/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/admin/**").authenticated()
+                        // 网关自鉴权入口：认证由网关过滤器链 / TokenService 完成，不走 Spring Security
+                        .requestMatchers("/gw/**", "/mcp", "/demo/**", "/api/oauth/**", "/api/agent/run").permitAll()
+                        // 诊断面：供应商清单会暴露"平台接了哪些模型"，只给管理员
+                        .requestMatchers("/api/agent/providers").hasRole("ADMIN")
+                        // 调试面：H2 控制台能直接执行 SQL、Swagger/api-docs 会暴露全部接口结构，一律只给管理员
+                        .requestMatchers("/h2-console/**", "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html")
+                        .hasRole("ADMIN")
                         // 监控面：Prometheus 只需要 health 与 prometheus 两个端点，保持免认证以便抓取；
                         // 其余 actuator 端点（metrics / env / configprops 等）会暴露内部拓扑与配置，只给管理员。
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/prometheus").permitAll()
                         .requestMatchers("/actuator/**").hasRole("ADMIN")
+                        // 兜底：/api 下没被显式列出的路径一律拒绝，避免"新接口忘了加规则就变成公开接口"
+                        .requestMatchers("/api/**").denyAll()
+                        // 其余是前端静态资源
                         .anyRequest().permitAll())
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint((req, res, ex) ->
@@ -73,8 +92,15 @@ public class SecurityConfig {
 
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
+        List<String> patterns = properties.getSecurity().getAllowedOriginPatterns();
+        if (patterns == null || patterns.isEmpty()) {
+            log.warn("agentguard.security.allowed-origin-patterns 为空，CORS 将拒绝所有跨域请求");
+            patterns = List.of();
+        } else if (patterns.contains("*")) {
+            log.warn("CORS 允许任意来源（*），仅适合本地演示；生产请配置 agentguard.security.allowed-origin-patterns");
+        }
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOriginPatterns(List.of("*"));
+        config.setAllowedOriginPatterns(patterns);
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
         config.setExposedHeaders(List.of(

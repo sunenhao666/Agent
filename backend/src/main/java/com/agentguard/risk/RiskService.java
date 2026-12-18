@@ -13,7 +13,6 @@ import com.agentguard.domain.enums.RiskLevel;
 import com.agentguard.repository.AgentRepository;
 import com.agentguard.repository.RiskEventRepository;
 import jakarta.persistence.criteria.Predicate;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -32,7 +31,6 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class RiskService {
 
     /** 提示词注入 / 命令注入特征（大小写不敏感），每条规则带一个可读的名称 */
@@ -73,6 +71,36 @@ public class RiskService {
     private final FrequencyCounter frequencyCounter;
     private final AgentGuardProperties properties;
     private final com.agentguard.gateway.GatewayLookupCache lookupCache;
+
+    /** 内置规则 + 配置追加的规则；启动时组装一次，热路径只做遍历匹配 */
+    private final List<InjectionRule> injectionRules;
+
+    public RiskService(RiskEventRepository riskEventRepository,
+                       AgentRepository agentRepository,
+                       FrequencyCounter frequencyCounter,
+                       AgentGuardProperties properties,
+                       com.agentguard.gateway.GatewayLookupCache lookupCache) {
+        this.riskEventRepository = riskEventRepository;
+        this.agentRepository = agentRepository;
+        this.frequencyCounter = frequencyCounter;
+        this.properties = properties;
+        this.lookupCache = lookupCache;
+
+        List<InjectionRule> rules = new ArrayList<>(INJECTION_RULES);
+        for (String extra : properties.getRisk().getExtraInjectionPatterns()) {
+            if (extra == null || extra.isBlank()) {
+                continue;
+            }
+            try {
+                rules.add(new InjectionRule("自定义规则: " + extra,
+                        Pattern.compile(extra, Pattern.CASE_INSENSITIVE)));
+            } catch (Exception e) {
+                // 配错一条正则不能让整个风控服务起不来：跳过并告警
+                log.warn("忽略非法的自定义注入规则 [{}]: {}", extra, e.getMessage());
+            }
+        }
+        this.injectionRules = List.copyOf(rules);
+    }
 
     /**
      * 对一次网关调用做风险识别。
@@ -126,7 +154,7 @@ public class RiskService {
     }
 
     private String matchInjection(String text) {
-        for (InjectionRule rule : INJECTION_RULES) {
+        for (InjectionRule rule : injectionRules) {
             if (rule.pattern().matcher(text).find()) {
                 return rule.name();
             }

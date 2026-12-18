@@ -39,9 +39,6 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class PolicyService {
 
-    private static final DateTimeFormatter TIME_FMT =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.of("Asia/Shanghai"));
-
     private final PolicyRepository policyRepository;
     private final PolicyCache policyCache;
     private final PolicyEngine policyEngine;
@@ -49,6 +46,16 @@ public class PolicyService {
     private final PolicyInvalidationPublisher invalidationPublisher;
     private final PolicyVersionRepository policyVersionRepository;
     private final PolicyConflictDetector policyConflictDetector;
+    private final com.agentguard.config.AgentGuardProperties properties;
+
+    /** 策略模拟结果里的时间按配置时区展示（默认 Asia/Shanghai），不写死 */
+    private DateTimeFormatter timeFmt;
+
+    @jakarta.annotation.PostConstruct
+    void initFormatter() {
+        timeFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+                .withZone(ZoneId.of(properties.getPolicy().getZoneId()));
+    }
 
     @Transactional(readOnly = true)
     public List<PolicyVO> list() {
@@ -182,7 +189,7 @@ public class PolicyService {
                         m.effect().name(), m.priority(), m.resourcePattern()))
                 .toList();
         return new PolicyEvaluateResponse(result.decision(), result.reason(), matched,
-                result.qpsLimit(), TIME_FMT.format(at));
+                result.qpsLimit(), timeFmt.format(at));
     }
 
     private Policy load(Long id) {

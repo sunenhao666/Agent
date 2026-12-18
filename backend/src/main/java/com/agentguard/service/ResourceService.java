@@ -1,6 +1,7 @@
 package com.agentguard.service;
 
 import com.agentguard.common.BizException;
+import com.agentguard.common.JsonUtils;
 import com.agentguard.common.PageResult;
 import com.agentguard.domain.dto.ResourceSaveRequest;
 import com.agentguard.domain.dto.ResourceVO;
@@ -21,6 +22,7 @@ import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 资源（工具/接口）注册管理。
@@ -120,6 +122,25 @@ public class ResourceService {
         resource.setRequireApproval(Boolean.TRUE.equals(request.requireApproval()));
         resource.setTags(request.tags());
         resource.setDescription(request.description());
+        resource.setInputSchemaJson(normalizeSchema(request.inputSchemaJson()));
         resource.setEnabled(request.enabled() == null || request.enabled());
+    }
+
+    /** 入参 schema 必须是合法 JSON 对象：写错就早报错，不要等到模型调用时才发现工具描述是坏的 */
+    private static String normalizeSchema(String json) {
+        if (!StringUtils.hasText(json)) {
+            return null;
+        }
+        try {
+            Object parsed = JsonUtils.mapper().readValue(json, Object.class);
+            if (!(parsed instanceof Map<?, ?>)) {
+                throw BizException.badRequest("inputSchemaJson 必须是 JSON 对象");
+            }
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            throw BizException.badRequest("inputSchemaJson 不是合法 JSON: " + e.getMessage());
+        }
+        return json.trim();
     }
 }

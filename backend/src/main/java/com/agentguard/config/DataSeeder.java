@@ -18,6 +18,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 
 /**
@@ -25,13 +27,34 @@ import java.util.Random;
  *
  * <p>包含三个演示 Agent、六类资源、若干策略、演示凭据，以及一批历史审计数据，
  * 让控制台一打开就有内容可看。演示凭据的 secret 是固定的（方便你直接体验网关），
- * 真实环境绝不能这样做。
+ * 真实环境绝不能这样做 —— 所以 {@code agentguard.seed.enabled} 在 mysql profile 里默认关闭。
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(prefix = "agentguard.seed", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class DataSeeder implements ApplicationRunner {
+
+    /** 仓库里公开的演示口令：一旦真的被灌进持久化库，等于把管理员账号送人 */
+    private static final List<String> DEMO_PASSWORDS = List.of("Admin@123", "Audit@123");
+
+    /**
+     * 演示资源的入参 JSON Schema。
+     *
+     * <p>没有它，MCP tools/list 只能给模型一个笼统的 {@code payload} 对象，
+     * 模型只能靠描述猜参数；配上之后模型能按字段名准确传参。
+     */
+    private static final Map<String, String> INPUT_SCHEMAS = Map.of(
+            "weather.query", """
+                    {"type":"object","properties":{"city":{"type":"string","description":"城市名，例如 Beijing"}},"required":["city"],"additionalProperties":false}""",
+            "knowledge.search", """
+                    {"type":"object","properties":{"query":{"type":"string","description":"检索关键词"},"topK":{"type":"integer","description":"返回条数，可选"}},"required":["query"],"additionalProperties":false}""",
+            "order.create", """
+                    {"type":"object","properties":{"sku":{"type":"string","description":"商品编码，例如 SKU-001"},"quantity":{"type":"integer","description":"购买数量"}},"required":["sku","quantity"],"additionalProperties":false}""",
+            "order.cancel", """
+                    {"type":"object","properties":{"orderId":{"type":"string","description":"要取消的订单号"},"reason":{"type":"string","description":"取消原因，可选"}},"required":["orderId"],"additionalProperties":false}""",
+            "payment.refund", """
+                    {"type":"object","properties":{"orderId":{"type":"string","description":"要退款的订单号"},"amount":{"type":"number","description":"退款金额（元）"}},"required":["orderId","amount"],"additionalProperties":false}""");
 
     private final AdminUserRepository adminUserRepository;
     private final AgentRepository agentRepository;
@@ -43,6 +66,7 @@ public class DataSeeder implements ApplicationRunner {
     private final PasswordEncoder passwordEncoder;
     private final SecretHasher secretHasher;
     private final com.agentguard.audit.AuditChainService auditChainService;
+    private final AgentGuardProperties properties;
 
     private final Environment environment;
 
@@ -61,19 +85,40 @@ public class DataSeeder implements ApplicationRunner {
             log.info("检测到已有数据，跳过演示数据初始化");
             return;
         }
+        warnIfPersistentDatabase();
         seedAdmins();
         List<Agent> agents = seedAgents();
         seedCredentials(agents);
         seedResources();
         seedPolicies();
         seedAuditLogs(agents);
-        log.info("演示数据初始化完成：管理员 admin/Admin@123，Agent 凭据见 README");
+        log.info("演示数据初始化完成：管理员 admin（初始口令来自 agentguard.seed.admin-password），Agent 凭据见 README");
+    }
+
+    /**
+     * 演示数据里的管理员口令与 Agent secret 都是仓库里公开的固定值。
+     * 灌进内存库无所谓（重启即丢），灌进 MySQL 就等于给生产开了后门，所以必须吵一声。
+     */
+    private void warnIfPersistentDatabase() {
+        String url = environment.getProperty("spring.datasource.url", "");
+        if (url.toLowerCase(Locale.ROOT).contains("h2:mem")) {
+            return;
+        }
+        log.error("正在向持久化数据库（{}）灌入演示数据：包含公开的演示口令与固定 Agent secret！"
+                + "生产环境请设置 AGENTGUARD_SEED_ENABLED=false", url);
     }
 
     private void seedAdmins() {
+        String adminPassword = properties.getSeed().getAdminPassword();
+        String auditorPassword = properties.getSeed().getAuditorPassword();
+        if (DEMO_PASSWORDS.contains(adminPassword) || DEMO_PASSWORDS.contains(auditorPassword)) {
+            log.warn("演示管理员口令仍是仓库默认值（admin/Admin@123、auditor/Audit@123），"
+                    + "请用 AGENTGUARD_SEED_ADMIN_PASSWORD / AGENTGUARD_SEED_AUDITOR_PASSWORD 覆盖");
+        }
+
         AdminUser admin = new AdminUser();
         admin.setUsername("admin");
-        admin.setPasswordHash(passwordEncoder.encode("Admin@123"));
+        admin.setPasswordHash(passwordEncoder.encode(adminPassword));
         admin.setDisplayName("平台管理员");
         admin.setRoles("ROLE_ADMIN,ROLE_AUDITOR");
         admin.setEnabled(true);
@@ -81,7 +126,7 @@ public class DataSeeder implements ApplicationRunner {
 
         AdminUser auditor = new AdminUser();
         auditor.setUsername("auditor");
-        auditor.setPasswordHash(passwordEncoder.encode("Audit@123"));
+        auditor.setPasswordHash(passwordEncoder.encode(auditorPassword));
         auditor.setDisplayName("安全审计员");
         auditor.setRoles("ROLE_AUDITOR");
         auditor.setEnabled(true);
@@ -190,6 +235,7 @@ public class DataSeeder implements ApplicationRunner {
         resource.setRequireApproval(requireApproval);
         resource.setTags(tags);
         resource.setDescription(description);
+        resource.setInputSchemaJson(INPUT_SCHEMAS.get(code));
         resource.setEnabled(true);
         resourceRepository.save(resource);
     }

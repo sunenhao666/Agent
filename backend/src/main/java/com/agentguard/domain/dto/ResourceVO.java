@@ -21,6 +21,7 @@ public record ResourceVO(
         boolean requireApproval,
         List<String> tags,
         String description,
+        String inputSchemaJson,
         boolean enabled,
         Instant createdAt,
         Instant updatedAt
@@ -29,7 +30,7 @@ public record ResourceVO(
         return new ResourceVO(r.getId(), r.getCode(), r.getName(), r.getType(), r.getHttpMethod(),
                 r.getUpstreamUrl(), r.getRiskLevel(), r.isPiiMasking(), r.getTimeoutMs(), r.getMaxQps(),
                 r.isRequireApproval(),
-                AgentVO.splitTags(r.getTags()), r.getDescription(), r.isEnabled(),
+                AgentVO.splitTags(r.getTags()), r.getDescription(), r.getInputSchemaJson(), r.isEnabled(),
                 r.getCreatedAt(), r.getUpdatedAt());
     }
 }

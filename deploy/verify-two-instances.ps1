@@ -6,6 +6,10 @@
     # 分别用 8081 / 8082 启动两个实例，且都打开 Redis 外置状态与策略广播
     #   AGENTGUARD_RATELIMIT_MODE=redis  AGENTGUARD_COUNTER_MODE=redis
     #   AGENTGUARD_BLACKLIST_MODE=redis   AGENTGUARD_POLICY_BROADCAST=true
+    # 用 mysql profile 时还必须显式打开演示数据并设置 JWT 密钥（持久化环境默认都不再是"演示默认值"）：
+    #   SPRING_PROFILES_ACTIVE=mysql
+    #   AGENTGUARD_SEED_ENABLED=true
+    #   AGENTGUARD_JWT_SECRET=<随机串>
     powershell -ExecutionPolicy Bypass -File .\deploy\verify-two-instances.ps1
 
   验证三件事（都是"单机实现会露馅"的场景）：

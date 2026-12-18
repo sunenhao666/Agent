@@ -18,7 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class PolicyEngineTest {
 
-    private final PolicyEngine engine = new PolicyEngine(null);
+    private final PolicyEngine engine = new PolicyEngine(null, new com.agentguard.config.AgentGuardProperties());
 
     private static Policy policy(String name, PolicyEffect effect, SubjectType subjectType,
                                  String subjectValue, String resourcePattern, String conditionsJson) {

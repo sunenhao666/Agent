@@ -1,6 +1,5 @@
 package com.agentguard.audit;
 
-import com.agentguard.config.AgentGuardProperties;
 import com.agentguard.domain.dto.AuditEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,19 +20,16 @@ import org.springframework.stereotype.Component;
 public class DbAuditSink implements AuditSink {
 
     private final AuditWriter auditWriter;
-    private final AgentGuardProperties properties;
 
     @Override
     @Async("auditExecutor")
     public void submit(AuditEvent event) {
         try {
+            // 直写模式固定写 1 号链：多实例共用同一条链会分叉，所以多实例必须走 Kafka 模式
+            // （Kafka 模式下按 agentId 分链，见 KafkaAuditSink / AuditKafkaConsumer）。
             auditWriter.write(event, 1);
         } catch (Exception e) {
             log.error("写审计日志失败，requestId={}", event.requestId(), e);
         }
-    }
-
-    public int chainPartitions() {
-        return properties.getAudit().getChainPartitions();
     }
 }

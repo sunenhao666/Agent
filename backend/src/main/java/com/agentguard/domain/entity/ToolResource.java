@@ -62,5 +62,14 @@ public class ToolResource extends BaseEntity {
     @Column(length = 512)
     private String description;
 
+    /**
+     * 该工具的入参 JSON Schema（可选）。
+     *
+     * <p>有它，MCP tools/list 与 LLM function calling 才能告诉模型"这个工具要传什么字段"；
+     * 为空时退化成通用的 {@code {"payload": object}} 兜底 schema。
+     */
+    @Column(length = 2000)
+    private String inputSchemaJson;
+
     private boolean enabled = true;
 }

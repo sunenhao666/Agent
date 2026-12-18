@@ -125,6 +125,17 @@
         <el-form-item label="描述">
           <el-input v-model="dialog.form.description" type="textarea" :rows="2" />
         </el-form-item>
+        <el-form-item label="入参 Schema">
+          <el-input
+            v-model="dialog.form.inputSchemaJson"
+            type="textarea"
+            :rows="4"
+            placeholder='可选。MCP tools/list 与 LLM function calling 用它告诉模型该传什么参数，例如：{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}'
+          />
+          <span style="color: #909399; font-size: 12px">
+            留空则退化成通用的 {"payload": object} 兜底 schema，模型只能靠描述猜参数
+          </span>
+        </el-form-item>
         <el-form-item label="启用">
           <el-switch v-model="dialog.form.enabled" />
         </el-form-item>
@@ -162,6 +173,7 @@ const dialog = reactive({
     timeoutMs: 8000,
     tags: '',
     description: '',
+    inputSchemaJson: '',
     enabled: true
   }
 })
@@ -199,6 +211,7 @@ function openDialog(row?: any) {
       timeoutMs: row.timeoutMs,
       tags: (row.tags || []).join(','),
       description: row.description || '',
+      inputSchemaJson: row.inputSchemaJson || '',
       enabled: row.enabled
     }
   } else {
@@ -215,6 +228,7 @@ function openDialog(row?: any) {
       timeoutMs: 8000,
       tags: '',
       description: '',
+      inputSchemaJson: '',
       enabled: true
     }
   }
