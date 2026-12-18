@@ -103,6 +103,9 @@ public class AuditService {
                 page.getTotalElements(), query.page(), query.size());
     }
 
+    /** P95 采样上限：超过这个量级就不该再"全量读进内存排序"，应改用预聚合表或 OLAP */
+    public static final int MAX_LATENCY_SAMPLES = 200_000;
+
     @Transactional(readOnly = true)
     public AuditStatsVO stats(int hours) {
         Instant since = Instant.now().minus(Duration.ofHours(Math.max(hours, 1)));
@@ -110,7 +113,12 @@ public class AuditService {
         long denied = auditLogRepository.countByCreatedAtAfterAndDecision(since, Decision.DENY);
         long allowed = total - denied;
 
-        List<Long> latencies = auditLogRepository.findLatenciesSince(since);
+        List<Long> latencies = auditLogRepository.findLatenciesSince(since,
+                PageRequest.of(0, MAX_LATENCY_SAMPLES));
+        if (latencies.size() >= MAX_LATENCY_SAMPLES) {
+            log.warn("P95 采样达到上限 {} 条，统计结果为近似值；审计量大的场景应改为预聚合或独立 OLAP 查询",
+                    MAX_LATENCY_SAMPLES);
+        }
         Double avg = latencies.isEmpty() ? null
                 : latencies.stream().mapToLong(Long::longValue).average().orElse(0);
         Long p95 = percentile95(latencies);

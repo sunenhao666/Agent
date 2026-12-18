@@ -2,6 +2,7 @@ package com.agentguard.domain.dto;
 
 import com.agentguard.common.JsonUtils;
 import com.agentguard.gateway.AgentContext;
+import com.agentguard.risk.PiiDetector;
 
 import java.time.Instant;
 
@@ -61,8 +62,11 @@ public record AuditEvent(
                 ctx.elapsedMillis(),
                 ctx.getBody() == null ? 0 : ctx.getBody().length(),
                 ctx.getResponseBody() == null ? 0 : ctx.getResponseBody().length(),
-                JsonUtils.truncate(ctx.getBody(), summaryMaxLength),
-                JsonUtils.truncate(ctx.getResponseBody(), summaryMaxLength),
+                // 审计是长期留存的数据：摘要里先脱敏再截断，避免把手机号/身份证等 PII 落进审计表。
+                // 脱敏是确定性的，因此哈希链的输入也保持稳定，不影响防篡改校验。
+                // 需要原文取证时，应走单独的加密留存通道，而不是让审计表承担 PII 存储。
+                JsonUtils.truncate(PiiDetector.mask(ctx.getBody()), summaryMaxLength),
+                JsonUtils.truncate(PiiDetector.mask(ctx.getResponseBody()), summaryMaxLength),
                 Instant.now().toString()
         );
     }

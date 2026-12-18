@@ -10,6 +10,7 @@ import com.agentguard.domain.enums.AgentStatus;
 import com.agentguard.repository.AgentRepository;
 import com.agentguard.repository.CredentialRepository;
 import com.agentguard.security.JwtService;
+import com.agentguard.security.ScopeUtils;
 import io.jsonwebtoken.Claims;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -84,9 +85,13 @@ public class TokenService {
             if (credential == null || credential.getStatus() != com.agentguard.domain.enums.CredentialStatus.ACTIVE) {
                 return IntrospectResponse.inactive();
             }
+            // 自省返回的是"当前真正生效"的 scope（令牌 scope ∩ 凭据当前 scope），
+            // 与网关判定口径保持一致，避免调用方按令牌快照做决策而误判权限。
+            List<String> effectiveScopes = List.copyOf(
+                    ScopeUtils.effective(jwtService.readStringList(claims, "scopes"), credential.getScopes()));
             return new IntrospectResponse(true, "Bearer", claims.getId(),
                     claims.get("agentId", Long.class), claims.get("agentCode", String.class), keyId,
-                    jwtService.readStringList(claims, "scopes"),
+                    effectiveScopes,
                     claims.getIssuedAt() == null ? null : claims.getIssuedAt().toInstant(),
                     claims.getExpiration() == null ? null : claims.getExpiration().toInstant());
         } catch (Exception e) {

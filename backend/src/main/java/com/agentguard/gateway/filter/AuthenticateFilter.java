@@ -11,6 +11,7 @@ import com.agentguard.gateway.GatewayLookupCache;
 import com.agentguard.repository.AgentRepository;
 import com.agentguard.repository.CredentialRepository;
 import com.agentguard.security.JwtService;
+import com.agentguard.security.ScopeUtils;
 import com.agentguard.service.CredentialService;
 import io.jsonwebtoken.Claims;
 import lombok.RequiredArgsConstructor;
@@ -97,22 +98,30 @@ public class AuthenticateFilter implements GatewayFilter {
             return reject(ctx, 401, "访问令牌无效、已过期或已被吊销");
         }
         String keyId = claims.get("keyId", String.class);
+        Long agentId = claims.get("agentId", Long.class);
         Credential cred = keyId == null ? null : lookupCache.getCredential(keyId,
                 k -> credentialRepository.findByKeyId(k).orElse(null));
         if (cred == null || cred.getStatus() != CredentialStatus.ACTIVE
                 || (cred.getExpiresAt() != null && cred.getExpiresAt().isBefore(Instant.now()))) {
             return reject(ctx, 401, "令牌对应的凭据已失效");
         }
-        Long agentId = claims.get("agentId", Long.class);
-        Agent agent = agentId == null ? null : lookupCache.getAgent(agentId,
-                id -> agentRepository.findById(id).orElse(null));
+        // 交叉校验：令牌声明的 Agent 必须就是这张凭据归属的 Agent，
+        // 防止"凭据被改绑 / 令牌与凭据错配"时用 A 的令牌驱动 B 的身份。
+        if (agentId == null || !agentId.equals(cred.getAgentId())) {
+            log.warn("令牌与凭据归属不一致: token.agentId={}, credential.agentId={}", agentId, cred.getAgentId());
+            return reject(ctx, 401, "令牌与凭据归属不一致，请重新申请令牌");
+        }
+        Agent agent = lookupCache.getAgent(agentId, id -> agentRepository.findById(id).orElse(null));
         if (agent == null) {
             return reject(ctx, 401, "令牌关联的 Agent 不存在");
         }
         ctx.setAuthType("BEARER");
         ctx.setCredential(cred);
         ctx.setKeyId(keyId);
-        ctx.setScopes(new LinkedHashSet<>(jwtService.readStringList(claims, "scopes")));
+        // 关键：有效 scope = 令牌 scope ∩ 凭据当前 scope。
+        // 令牌里的 scope 只是签发时的快照，管理员收窄凭据权限后，旧令牌必须立刻失去这部分权限。
+        Set<String> effective = ScopeUtils.effective(jwtService.readStringList(claims, "scopes"), cred.getScopes());
+        ctx.setScopes(new LinkedHashSet<>(effective));
         return checkAgentAndScope(ctx, agent);
     }
 

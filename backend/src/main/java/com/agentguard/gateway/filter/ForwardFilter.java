@@ -20,14 +20,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 转发过滤器：把通过所有检查的请求转发到真实上游，并记录上游耗时。
  *
- * <p>两个安全细节：
+ * <p>三个安全/可靠性细节：
  * <ul>
  *     <li>剥离 Agent 的身份凭据（Authorization / X-Agent-Key 等），上游永远拿不到密钥</li>
  *     <li>可选的上游域名白名单，防止有人把资源上游地址配成内网服务造成 SSRF</li>
+ *     <li>超时按<b>资源</b>配置生效（{@code tool_resource.timeout_ms}），慢上游不会拖垮整个网关</li>
  * </ul>
  */
 @Slf4j
@@ -39,18 +41,45 @@ public class ForwardFilter implements GatewayFilter {
             "authorization", "x-agent-key", "x-api-key", "x-api-secret",
             "host", "content-length", "connection", "transfer-encoding", "cookie", "accept-encoding");
 
+    /** 资源级超时的取值范围保护（毫秒） */
+    private static final int MIN_TIMEOUT_MS = 100;
+    private static final int MAX_TIMEOUT_MS = 60_000;
+
     private final AgentGuardProperties properties;
-    private final RestClient restClient;
+    private final HttpClient httpClient;
+    private final RestClient defaultClient;
+    /** 按读超时缓存 RestClient：不同资源可以有不同的超时，且避免每次请求都新建连接池 */
+    private final Map<Integer, RestClient> clientsByTimeout = new ConcurrentHashMap<>();
 
     public ForwardFilter(AgentGuardProperties properties) {
         this.properties = properties;
-        HttpClient httpClient = HttpClient.newBuilder()
+        this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofMillis(properties.getGateway().getConnectTimeoutMs()))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
+        this.defaultClient = buildClient(properties.getGateway().getReadTimeoutMs());
+        List<String> allowed = properties.getGateway().getAllowedUpstreamHosts();
+        if (allowed == null || allowed.isEmpty()) {
+            log.warn("agentguard.gateway.allowed-upstream-hosts 为空：未启用上游域名白名单，"
+                    + "资源上游地址可被配置为任意 http(s) 地址（含内网/云元数据地址），存在 SSRF 风险。"
+                    + "生产环境请显式配置白名单。");
+        }
+    }
+
+    private RestClient buildClient(int readTimeoutMs) {
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
-        factory.setReadTimeout(Duration.ofMillis(properties.getGateway().getReadTimeoutMs()));
-        this.restClient = RestClient.builder().requestFactory(factory).build();
+        factory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
+        return RestClient.builder().requestFactory(factory).build();
+    }
+
+    /** 取该资源应使用的 RestClient：资源未配置或与全局一致时用默认实例 */
+    private RestClient clientFor(int resourceTimeoutMs) {
+        int global = properties.getGateway().getReadTimeoutMs();
+        int timeout = resourceTimeoutMs <= 0 ? global : Math.min(Math.max(resourceTimeoutMs, MIN_TIMEOUT_MS), MAX_TIMEOUT_MS);
+        if (timeout == global) {
+            return defaultClient;
+        }
+        return clientsByTimeout.computeIfAbsent(timeout, this::buildClient);
     }
 
     @Override
@@ -72,7 +101,8 @@ public class ForwardFilter implements GatewayFilter {
         long start = System.nanoTime();
         try {
             HttpMethod method = HttpMethod.valueOf(ctx.getMethod().toUpperCase(Locale.ROOT));
-            RestClient.RequestBodySpec spec = restClient.method(method).uri(URI.create(target));
+            RestClient client = clientFor(ctx.getResource() == null ? 0 : ctx.getResource().getTimeoutMs());
+            RestClient.RequestBodySpec spec = client.method(method).uri(URI.create(target));
             spec.headers(headers -> {
                 for (Map.Entry<String, String> entry : ctx.getHeaders().entrySet()) {
                     String name = entry.getKey().toLowerCase(Locale.ROOT);

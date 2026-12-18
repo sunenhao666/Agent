@@ -73,7 +73,9 @@ public class LlmAgentService {
                         + "工具调用由 AgentGuard 网关执行，可能被拒绝；被拒绝时请如实说明原因，不要重试同样的越权操作，也不要编造结果。"));
         messages.add(Map.of("role", "user", "content", task));
 
-        ToolBinding binding = toOpenAiTools(mcpServerService.listTools());
+        // 只把调用方"看得到"的工具交给模型（MCP 会按凭据 scope 过滤），
+        // 既避免模型反复试探越权工具，也避免平台资源目录被完整暴露。
+        ToolBinding binding = toOpenAiTools(mcpServerService.listTools(callerHeaders));
         List<Map<String, Object>> tools = binding.tools();
         Map<String, String> functionNameToCode = binding.functionNameToCode();
         int maxRounds = Math.max(properties.getLlm().getMaxRounds(), 1);

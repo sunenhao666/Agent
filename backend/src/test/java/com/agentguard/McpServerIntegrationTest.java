@@ -61,14 +61,25 @@ class McpServerIntegrationTest {
     }
 
     @Test
-    @DisplayName("tools/list：已启用资源都会暴露成工具")
+    @DisplayName("tools/list：只暴露调用方 scope 内的工具，不泄露完整资源目录")
     void toolsList() {
         ResponseEntity<JsonNode> response = rpc("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}", CS_KEY);
         JsonNode tools = response.getBody().path("result").path("tools");
         assertThat(tools).isNotEmpty();
         List<String> names = tools.findValuesAsText("name");
-        assertThat(names).contains("weather.query", "knowledge.search", "order.cancel");
+        // 客服凭据 scope = weather.query, knowledge.search, crm.customer.read
+        assertThat(names).contains("weather.query", "knowledge.search", "crm.customer.read");
+        // 越权资源不应该出现在工具列表里（可见性收敛；真正的拦截仍在网关）
+        assertThat(names).doesNotContain("order.cancel", "payment.refund", "file.delete");
         assertThat(tools.get(0).path("inputSchema").path("type").asText()).isEqualTo("object");
+    }
+
+    @Test
+    @DisplayName("tools/list：不带凭据返回 JSON-RPC 错误 -32001，而不是全量工具目录")
+    void toolsListWithoutCredential() {
+        ResponseEntity<JsonNode> response = rpc("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\"}", null);
+        assertThat(response.getBody().path("error").path("code").asInt()).isEqualTo(-32001);
+        assertThat(response.getBody().has("result")).isFalse();
     }
 
     @Test

@@ -1,13 +1,14 @@
 package com.agentguard.service;
 
 import com.agentguard.domain.dto.DashboardVO;
-import com.agentguard.domain.entity.AuditLog;
 import com.agentguard.domain.enums.Decision;
 import com.agentguard.repository.AgentRepository;
 import com.agentguard.repository.AuditLogRepository;
 import com.agentguard.repository.ToolResourceRepository;
 import com.agentguard.risk.RiskService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,6 +30,7 @@ import java.util.Map;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class DashboardService {
 
     private static final DateTimeFormatter HOUR_FMT =
@@ -47,15 +49,17 @@ public class DashboardService {
         Instant now = Instant.now();
         Instant since = now.minus(Duration.ofHours(range));
 
-        List<AuditLog> logs = auditLogRepository.findAll(
-                (root, cq, cb) -> cb.greaterThanOrEqualTo(root.get("createdAt"), since));
+        // 只投影"时间 + 决策"两列：趋势聚合在 Java 侧做（不依赖具体数据库的日期函数），
+        // 同时避免把整行审计实体（含请求/响应摘要）全部读进内存。
+        List<Object[]> rows = auditLogRepository.findDecisionTimestampsSince(since);
+        long total = rows.size();
+        long denied = rows.stream().filter(row -> row[1] == Decision.DENY).count();
 
-        long total = logs.size();
-        long denied = logs.stream().filter(l -> l.getDecision() == Decision.DENY).count();
-        List<Long> latencies = logs.stream()
-                .filter(l -> l.getLatencyMs() != null)
-                .map(AuditLog::getLatencyMs)
-                .toList();
+        List<Long> latencies = auditLogRepository.findLatenciesSince(since,
+                PageRequest.of(0, AuditService.MAX_LATENCY_SAMPLES));
+        if (latencies.size() >= AuditService.MAX_LATENCY_SAMPLES) {
+            log.warn("仪表盘 P95 采样达到上限 {} 条，结果为近似值", AuditService.MAX_LATENCY_SAMPLES);
+        }
         Double avg = latencies.isEmpty() ? null : latencies.stream().mapToLong(Long::longValue).average().orElse(0);
         Long p95 = AuditService.percentile95(latencies);
 
@@ -65,14 +69,15 @@ public class DashboardService {
             buckets.put(HOUR_FMT.format(cursor), new long[]{0, 0});
             cursor = cursor.plus(1, ChronoUnit.HOURS);
         }
-        for (AuditLog log : logs) {
-            if (log.getCreatedAt() == null) {
+        for (Object[] row : rows) {
+            Instant createdAt = (Instant) row[0];
+            if (createdAt == null) {
                 continue;
             }
-            String key = HOUR_FMT.format(log.getCreatedAt().truncatedTo(ChronoUnit.HOURS));
+            String key = HOUR_FMT.format(createdAt.truncatedTo(ChronoUnit.HOURS));
             long[] counter = buckets.computeIfAbsent(key, k -> new long[]{0, 0});
             counter[0]++;
-            if (log.getDecision() == Decision.DENY) {
+            if (row[1] == Decision.DENY) {
                 counter[1]++;
             }
         }

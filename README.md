@@ -238,6 +238,7 @@ Invoke-RestMethod "$base/api/admin/audit-logs/verify?chainId=1" -Headers $adminH
 
 ```powershell
 # MCP Server：任何 MCP 客户端都能发现工具并调用，调用同样过网关
+# tools/list 必须带凭据，且只返回该凭据 scope 内的工具（不泄露完整资源目录）；无凭据返回 JSON-RPC -32001
 Invoke-RestMethod "$base/mcp" -Method Post -ContentType "application/json" `
   -Headers @{ "X-Agent-Key" = "ak_demo_cs01:sk_demo_customer_service_2026" } `
   -Body '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
@@ -369,13 +370,13 @@ agent/
 
 | 类别 | 命令 | 数量 |
 | --- | --- | --- |
-| 单测 + 集成测试（H2，CI 默认跑） | `mvn test` | **62** |
+| 单测 + 集成测试（H2，CI 默认跑） | `mvn test` | **71** |
 | Redis 分布式限流（Testcontainers，需 Docker） | `mvn test -Ptc -Dtest=RedisSlidingWindowRateLimiterTest` | 3 |
 | Kafka 审计管道（外部 Kafka） | `$env:KAFKA_BOOTSTRAP='127.0.0.1:29092'; mvn test -Ptc -Dtest=KafkaAuditPipelineTest` | 1 |
 | 并发压测 | `mvn test -Pperf -Dtest=GatewayPerfTest` | 1 |
 | 策略引擎微基准 | 见 §8 | 3 |
 
-测试构成：网关全链路 12、MCP Server 7、阶段 2 集成（Kafka 降级/审批/策略版本/哈希链）5、管理台 RBAC 5、策略引擎 10、IP 匹配 4、本地限流 4、PII 检测 3、secret 哈希 4、LLM 工具名映射 4、审计分链路由 4。
+测试构成：网关全链路 12、MCP Server 8、阶段 2 集成（Kafka 降级/审批/策略版本/哈希链）5、管理台 RBAC 5、策略引擎 10、IP 匹配 4、本地限流 4、PII 检测 3、secret 哈希 4、LLM 工具名映射 4、审计分链路由 4、有效 scope 计算 6、审计摘要脱敏 2。
 
 CI（`.github/workflows/ci.yml`）三个 job：后端测试 + 打包、Redis Testcontainers 集成测试、前端构建，产物自动上传。
 
