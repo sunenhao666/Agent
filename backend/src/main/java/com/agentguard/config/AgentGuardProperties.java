@@ -5,7 +5,9 @@ import lombok.Setter;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 平台自定义配置，对应 application.yml 中的 agentguard.*。
@@ -121,10 +123,33 @@ public class AgentGuardProperties {
     @Getter
     @Setter
     public static class Llm {
+        /** 总开关；即使为 false，只要配置了任一供应商密钥也会自动启用 */
         private boolean enabled = false;
+        /** 默认供应商名（请求里没指定 provider 时用它） */
+        private String defaultProvider = "deepseek";
+        private int maxRounds = 6;
+        private double temperature = 0.2;
+
+        // ---------- 以下三个字段是"旧版单供应商"配置，保留兼容 ----------
+        // 当 providers 里没有同名供应商时，用它们注册一个名为 default-provider 的供应商，
+        // 这样老文档里的 DEEPSEEK_API_KEY + AGENTGUARD_LLM_ENABLED 用法继续可用。
         private String baseUrl = "https://api.deepseek.com";
         private String apiKey = "";
         private String model = "deepseek-chat";
-        private int maxRounds = 6;
+
+        /** 多供应商配置：key = 供应商名（deepseek / openai / dashscope / anthropic ...） */
+        private Map<String, Provider> providers = new LinkedHashMap<>();
+
+        @Getter
+        @Setter
+        public static class Provider {
+            /** openai（默认，兼容协议）| anthropic */
+            private String protocol = "openai";
+            private String baseUrl;
+            private String apiKey;
+            private String model;
+            private Double temperature;
+            private Integer maxTokens;
+        }
     }
 }

@@ -157,6 +157,10 @@ public class CredentialService {
                 return Optional.empty();
             }
             credential = fresh;
+            // 回源成功说明本地缓存已经过期（例如其他节点刚轮换过 secret）：
+            // 必须让缓存失效，否则在 TTL 到期前每个请求都会"缓存不匹配 → 回源查库"，
+            // 等于把热路径缓存变成了每请求一次数据库查询。
+            lookupCache.evictCredential(keyId);
         }
 
         // lastUsedAt 只做"分钟级"更新，避免每个请求都写库

@@ -45,6 +45,7 @@ public class AuthenticateFilter implements GatewayFilter {
     private final AgentRepository agentRepository;
     private final JwtService jwtService;
     private final GatewayLookupCache lookupCache;
+    private final com.agentguard.risk.RiskService riskService;
 
     @Override
     public int getOrder() {
@@ -139,6 +140,10 @@ public class AuthenticateFilter implements GatewayFilter {
                 || scopes.contains("resource:" + code);
         if (!scopeOk) {
             ctx.setBlockedBy("AUTH");
+            // scope 越权是"越权尝试"最典型的形态，必须和策略层拒绝一样计入熔断计数，
+            // 否则一个 Agent 可以无限次试探自己权限外的资源而不受任何惩罚。
+            riskService.onUnauthorizedAttempt(agent.getId(), agent.getName(), code, ctx.getRequestId(),
+                    "凭据授权范围不包含该资源（当前 scope: " + scopes + "）");
             return FilterResult.reject(403, "凭据授权范围不包含资源 " + code + "（当前 scope: " + scopes + "）");
         }
         return FilterResult.continueChain();

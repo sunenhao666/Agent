@@ -55,8 +55,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleOther(Exception ex) {
+        // 内部异常细节（SQL、类名、路径）只进日志，不回显给调用方，避免信息泄露
         log.error("未捕获异常", ex);
         return ResponseEntity.status(ErrorCode.INTERNAL_ERROR.getHttpStatus())
-                .body(ApiResponse.fail(ErrorCode.INTERNAL_ERROR, "服务器内部错误: " + ex.getMessage()));
+                .body(ApiResponse.fail(ErrorCode.INTERNAL_ERROR,
+                        "服务器内部错误，请携带 requestId 联系管理员（" + ex.getClass().getSimpleName() + "）"));
     }
 }
