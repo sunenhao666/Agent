@@ -7,6 +7,7 @@ import com.agentguard.security.AdminJwtFilter;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -46,6 +47,15 @@ public class SecurityConfig {
                 .headers(headers -> headers.frameOptions(HeadersConfigurer.FrameOptionsConfig::sameOrigin))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/admin/auth/login").permitAll()
+                        // 登出只需要"已登录"，任何角色都可以吊销自己的令牌
+                        .requestMatchers(HttpMethod.POST, "/api/admin/auth/logout").authenticated()
+                        // RBAC：管理台的写操作一律要求 ADMIN，审计员（ROLE_AUDITOR）只读。
+                        // 用 URL + 方法规则而不是逐个方法加注解，好处是集中可审计，
+                        // 而且"新增一个写接口"默认就受保护，不会因为漏加注解而变成越权入口。
+                        .requestMatchers(HttpMethod.POST, "/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.DELETE, "/api/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/admin/**").authenticated()
                         .anyRequest().permitAll())
                 .exceptionHandling(e -> e

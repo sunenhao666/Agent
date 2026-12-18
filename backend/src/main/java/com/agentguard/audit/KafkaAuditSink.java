@@ -60,11 +60,7 @@ public class KafkaAuditSink implements AuditSink {
 
     /** 按 Agent 分链：同一个 Agent 的调用落在同一条链上，顺序与因果关系可追溯 */
     private int chainIdOf(AuditEvent event) {
-        int partitions = Math.max(properties.getAudit().getChainPartitions(), 1);
-        if (event.agentId() == null) {
-            return 1;
-        }
-        return (int) (Math.abs(event.agentId()) % partitions) + 1;
+        return AuditChainService.chainIdFor(event.agentId(), properties.getAudit().getChainPartitions());
     }
 
     private void fallback(AuditEvent event, int chainId) {

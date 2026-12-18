@@ -50,7 +50,7 @@ AgentGuard 的思路是把 Agent 当成"一等公民身份"来管，并且**默�
 | **风控** | 提示词/命令注入检测、敏感参数识别、高频调用识别、越权次数过多自动熔断 Agent |
 | **Agent 接入** | MCP Server（`POST /mcp`，JSON-RPC 子集）；真实 LLM Agent（DeepSeek function calling，工具列表来自 MCP）；零依赖 Java SDK |
 | **可观测性** | 自定义 Micrometer 指标（调用量/判定/拦截层/耗时/上游耗时/缓存命中率）、OTLP 链路追踪、Prometheus + Grafana 仪表盘、Jaeger |
-| **管理控制台** | Vue 3 + Element Plus：仪表盘、Agent 与凭据、资源注册、策略管理（含版本/回滚/冲突检测）、审批中心、审计（含链校验）、风险事件、网关调试台 |
+| **管理控制台** | Vue 3 + Element Plus：仪表盘、Agent 与凭据、资源注册、策略管理（含版本/回滚/冲突检测）、审批中心、审计（含链校验）、风险事件、网关调试台；管理台 RBAC：写操作要求 ADMIN，审计员只读 |
 
 ---
 
@@ -317,6 +317,7 @@ agent/
 │   ├── verify-two-instances.ps1          多实例一致性验证（已实测）
 │   └── verify-cluster.ps1                Nginx 集群验证
 ├── docs/
+│   ├── 00-面试通关手册.md               ★ 先看这个：讲法、模块深挖、50 道面试题、场景题、自测清单
 │   ├── 01-架构设计.md
 │   ├── 02-项目讲解与面试问答.md
 │   ├── 03-学习路线与动手实验.md
@@ -368,13 +369,13 @@ agent/
 
 | 类别 | 命令 | 数量 |
 | --- | --- | --- |
-| 单测 + 集成测试（H2，CI 默认跑） | `mvn test` | **53** |
+| 单测 + 集成测试（H2，CI 默认跑） | `mvn test` | **62** |
 | Redis 分布式限流（Testcontainers，需 Docker） | `mvn test -Ptc -Dtest=RedisSlidingWindowRateLimiterTest` | 3 |
 | Kafka 审计管道（外部 Kafka） | `$env:KAFKA_BOOTSTRAP='127.0.0.1:29092'; mvn test -Ptc -Dtest=KafkaAuditPipelineTest` | 1 |
 | 并发压测 | `mvn test -Pperf -Dtest=GatewayPerfTest` | 1 |
 | 策略引擎微基准 | 见 §8 | 3 |
 
-测试构成：网关全链路 12、MCP Server 7、策略引擎 10、IP 匹配 4、本地限流 4、PII 检测 3、secret 哈希 4、LLM 工具名映射 4、阶段 2 集成（Kafka 降级/审批/策略版本/哈希链）5。
+测试构成：网关全链路 12、MCP Server 7、阶段 2 集成（Kafka 降级/审批/策略版本/哈希链）5、管理台 RBAC 5、策略引擎 10、IP 匹配 4、本地限流 4、PII 检测 3、secret 哈希 4、LLM 工具名映射 4、审计分链路由 4。
 
 CI（`.github/workflows/ci.yml`）三个 job：后端测试 + 打包、Redis Testcontainers 集成测试、前端构建，产物自动上传。
 

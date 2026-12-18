@@ -49,6 +49,20 @@ public class AuditChainService {
     public record ChainHead(long seq, String hash) {
     }
 
+    /**
+     * 链路由：按 Agent 分链，同一个 Agent 的调用落在同一条链上，顺序与因果关系可追溯。
+     *
+     * <p>投递端（KafkaAuditSink）与消费端（AuditKafkaConsumer）必须用同一个公式，
+     * 否则会出现"投递时按 Agent 分链、落库时全写进 1 号链"的错配。
+     */
+    public static int chainIdFor(Long agentId, int partitions) {
+        int total = Math.max(partitions, 1);
+        if (agentId == null) {
+            return 1;
+        }
+        return (int) (Math.abs(agentId) % total) + 1;
+    }
+
     public record ChainVerifyResult(int chainId, long total, boolean valid, Long brokenSeq, String message) {
     }
 

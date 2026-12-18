@@ -11,7 +11,9 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 审计消费者：批量拉取 -> 批量落库，失败的单条进死信队列（DLT）。
@@ -54,14 +56,34 @@ public class AuditKafkaConsumer {
         if (events.isEmpty()) {
             return;
         }
+        // 必须按链分组写入：投递端用 agentId 决定 chainId（并把它作为 Kafka message key，
+        // 保证同一条链的消息落在同一分区、顺序不乱），落库端就要按同样的规则分链，
+        // 否则同一条链会出现多个写入者，seq / prevHash 直接分叉。
+        Map<Integer, List<AuditEvent>> byChain = groupByChain(events, properties.getAudit().getChainPartitions());
+        for (Map.Entry<Integer, List<AuditEvent>> entry : byChain.entrySet()) {
+            writeChain(entry.getKey(), entry.getValue());
+        }
+    }
+
+    /** 按链分组，组内保持到达顺序（链表实现，保证同链事件的先后关系不被重排） */
+    static Map<Integer, List<AuditEvent>> groupByChain(List<AuditEvent> events, int partitions) {
+        Map<Integer, List<AuditEvent>> byChain = new LinkedHashMap<>();
+        for (AuditEvent event : events) {
+            int chainId = AuditChainService.chainIdFor(event.agentId(), partitions);
+            byChain.computeIfAbsent(chainId, k -> new ArrayList<>()).add(event);
+        }
+        return byChain;
+    }
+
+    private void writeChain(int chainId, List<AuditEvent> events) {
         try {
-            auditWriter.writeBatch(events, 1);
+            auditWriter.writeBatch(events, chainId);
         } catch (Exception e) {
             // 整批失败（多半是数据库抖动）：逐条重试，仍然失败的进死信
-            log.error("批量写审计失败，改为逐条重试，batchSize={}", events.size(), e);
+            log.error("批量写审计失败，改为逐条重试，chainId={}, batchSize={}", chainId, events.size(), e);
             for (AuditEvent event : events) {
                 try {
-                    auditWriter.write(event, 1);
+                    auditWriter.write(event, chainId);
                 } catch (Exception ex) {
                     log.error("单条审计写入失败，转入死信队列，requestId={}", event.requestId(), ex);
                     sendToDlt(JsonUtils.toJson(event));
