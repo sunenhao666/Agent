@@ -73,7 +73,9 @@ public class LlmAgentService {
                         + "工具调用由 AgentGuard 网关执行，可能被拒绝；被拒绝时请如实说明原因，不要重试同样的越权操作，也不要编造结果。"));
         messages.add(Map.of("role", "user", "content", task));
 
-        List<Map<String, Object>> tools = toOpenAiTools(mcpServerService.listTools());
+        ToolBinding binding = toOpenAiTools(mcpServerService.listTools());
+        List<Map<String, Object>> tools = binding.tools();
+        Map<String, String> functionNameToCode = binding.functionNameToCode();
         int maxRounds = Math.max(properties.getLlm().getMaxRounds(), 1);
         String answer = "";
 
@@ -92,17 +94,19 @@ public class LlmAgentService {
 
             for (JsonNode toolCall : toolCalls) {
                 String id = toolCall.path("id").asText();
-                String name = toolCall.path("function").path("name").asText();
+                String functionName = toolCall.path("function").path("name").asText();
                 String arguments = toolCall.path("function").path("arguments").asText("{}");
+                // 模型看到的是合规的函数名（不含点号），调用网关时要换回真实资源编码
+                String resourceCode = functionNameToCode.getOrDefault(functionName, functionName);
 
                 Map<String, Object> params = new LinkedHashMap<>();
-                params.put("name", name);
+                params.put("name", resourceCode);
                 params.put("arguments", parseArguments(arguments));
 
                 Map<String, Object> result = mcpServerService.callTool(params, callerHeaders, clientIp);
                 String text = extractText(result);
                 Integer status = extractStatus(result);
-                steps.add(new Step("tool_call", name, arguments, text, status));
+                steps.add(new Step("tool_call", resourceCode, arguments, text, status));
 
                 messages.add(Map.of("role", "tool", "tool_call_id", id, "content", text));
             }
@@ -164,16 +168,50 @@ public class LlmAgentService {
         return null;
     }
 
-    /** MCP 工具定义 -> OpenAI function calling 工具定义 */
-    private static List<Map<String, Object>> toOpenAiTools(List<Map<String, Object>> mcpTools) {
+    /**
+     * MCP 工具定义 -> OpenAI function calling 工具定义。
+     *
+     * <p>OpenAI / DeepSeek 要求 function.name 匹配 {@code ^[a-zA-Z0-9_-]+$}，
+     * 而我们的资源编码形如 {@code weather.query}，必须做一次名称映射，
+     * 调用网关时再换回真实编码（否则模型会被网关当成未知资源）。
+     */
+    private static ToolBinding toOpenAiTools(List<Map<String, Object>> mcpTools) {
         List<Map<String, Object>> tools = new ArrayList<>();
+        Map<String, String> functionNameToCode = new LinkedHashMap<>();
         for (Map<String, Object> tool : mcpTools) {
+            String code = String.valueOf(tool.get("name"));
+            String functionName = uniqueFunctionName(code, functionNameToCode);
+
             Map<String, Object> function = new LinkedHashMap<>();
-            function.put("name", tool.get("name"));
+            function.put("name", functionName);
             function.put("description", tool.get("description"));
             function.put("parameters", tool.get("inputSchema"));
             tools.add(Map.of("type", "function", "function", function));
+            functionNameToCode.put(functionName, code);
         }
-        return tools;
+        return new ToolBinding(tools, functionNameToCode);
+    }
+
+    /** 资源编码 -> 合规函数名；重名时追加序号，避免映射覆盖 */
+    static String uniqueFunctionName(String code, Map<String, String> taken) {
+        String base = toFunctionName(code);
+        String candidate = base;
+        int suffix = 2;
+        while (taken.containsKey(candidate)) {
+            candidate = base + "_" + suffix++;
+        }
+        return candidate;
+    }
+
+    /** 把任意资源编码规范化成模型可接受的函数名 */
+    static String toFunctionName(String code) {
+        if (code == null || code.isBlank()) {
+            return "tool";
+        }
+        String sanitized = code.replaceAll("[^a-zA-Z0-9_-]", "_");
+        return sanitized.isBlank() ? "tool" : sanitized;
+    }
+
+    private record ToolBinding(List<Map<String, Object>> tools, Map<String, String> functionNameToCode) {
     }
 }
