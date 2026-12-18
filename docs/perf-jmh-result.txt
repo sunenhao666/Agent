@@ -1,0 +1,4 @@
+Benchmark                           Mode  Cnt  Score   Error   Units
+PolicyEngineBenchmark.allowHit     thrpt    5  0.876 ± 0.091  ops/us
+PolicyEngineBenchmark.defaultDeny  thrpt    5  1.415 ± 0.064  ops/us
+PolicyEngineBenchmark.denyHit      thrpt    5  0.865 ± 0.047  ops/us

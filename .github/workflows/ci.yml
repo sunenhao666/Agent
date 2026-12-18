@@ -1,0 +1,87 @@
+name: CI
+
+# 每次 push / PR 都跑：后端单测 + 集成测试、前端构建、以及需要 Docker 的 Redis 集成测试。
+# 这样简历上写"CI 全绿"是真有流水线兜底，而不是口头说说。
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: 后端测试与打包
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 配置 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: 运行单元测试与集成测试（H2 内存库）
+        working-directory: backend
+        run: mvn -B test
+
+      - name: 打包可执行 jar
+        working-directory: backend
+        run: mvn -B -DskipTests package
+
+      - name: 上传 jar 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-guard-backend
+          path: backend/target/agent-guard-backend-*.jar
+          retention-days: 7
+
+  redis-integration:
+    name: Redis 分布式限流测试（Testcontainers）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 配置 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: 运行 Testcontainers 测试
+        working-directory: backend
+        run: mvn -B test -Ptc -Dtest=RedisSlidingWindowRateLimiterTest
+
+  frontend:
+    name: 前端构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 配置 Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装依赖
+        working-directory: frontend
+        run: npm ci
+
+      - name: 构建
+        working-directory: frontend
+        run: npm run build
+
+      - name: 上传前端产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-guard-frontend
+          path: frontend/dist
+          retention-days: 7

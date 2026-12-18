@@ -91,6 +91,9 @@ services:
       AGENTGUARD_AUDIT_MODE: kafka
       AGENTGUARD_JWT_SECRET: agentguard-cluster-demo-secret-please-change-2026
       AGENTGUARD_DEMO_BASE_URL: http://127.0.0.1:8080
+      # 可观测性：指标走 Prometheus 抓取，链路走 OTLP 打到 Jaeger
+      MANAGEMENT_TRACING_ENABLED: "true"
+      OTLP_ENDPOINT: http://jaeger:4318/v1/traces
     depends_on:
       mysql:
         condition: service_healthy
@@ -117,8 +120,54 @@ services:
       AGENTGUARD_AUDIT_MODE: kafka
       AGENTGUARD_JWT_SECRET: agentguard-cluster-demo-secret-please-change-2026
       AGENTGUARD_DEMO_BASE_URL: http://127.0.0.1:8080
+      MANAGEMENT_TRACING_ENABLED: "true"
+      OTLP_ENDPOINT: http://jaeger:4318/v1/traces
     ports:
       - "8082:8080"
+
+  # ---------------- 可观测性栈 ----------------
+  # Jaeger：接收 OTLP 链路（4318 HTTP），UI 在 http://localhost:16686
+  jaeger:
+    image: jaegertracing/all-in-one:1.60
+    container_name: agentguard-jaeger
+    restart: unless-stopped
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"
+      - "4318:4318"
+
+  # Prometheus：抓取两个实例的 /actuator/prometheus，UI 在 http://localhost:9090
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: agentguard-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - app1
+      - app2
+
+  # Grafana：数据源与仪表盘都通过 provisioning 自动加载，UI 在 http://localhost:3000（admin/admin）
+  grafana:
+    image: grafana/grafana:11.3.1
+    container_name: agentguard-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
 
   nginx:
     image: nginx:1.27-alpine

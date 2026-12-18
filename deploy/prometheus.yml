@@ -1,0 +1,15 @@
+# Prometheus 抓取配置：两个 AgentGuard 实例各自暴露 /actuator/prometheus
+# 实例维度（instance 标签）可以观察"负载是否均衡""哪个实例报错"。
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: agentguard
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets:
+          - app1:8080
+          - app2:8080
+        labels:
+          service: agentguard

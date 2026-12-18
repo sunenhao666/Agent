@@ -65,6 +65,7 @@ public class SecurityConfig {
         config.setAllowedHeaders(List.of("*"));
         config.setExposedHeaders(List.of(
                 "X-Request-Id", "X-AgentGuard-Decision", "X-AgentGuard-Blocked-By",
+                "X-AgentGuard-Approval-Id", "X-AgentGuard-Instance",
                 "X-RateLimit-Limit", "X-RateLimit-Remaining"));
         config.setAllowCredentials(false);
         config.setMaxAge(3600L);

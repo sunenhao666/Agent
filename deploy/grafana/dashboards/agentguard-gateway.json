@@ -1,0 +1,122 @@
+{
+  "uid": "agentguard-gateway",
+  "title": "AgentGuard 网关总览",
+  "tags": ["agentguard"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "type": "stat",
+      "title": "总 QPS",
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "sum(rate(agentguard_gateway_calls_total[1m]))", "legendFormat": "QPS", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps", "decimals": 1 }, "overrides": [] }
+    },
+    {
+      "type": "stat",
+      "title": "拒绝率",
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum(rate(agentguard_gateway_calls_total{decision=\"DENY\"}[5m])) / clamp_min(sum(rate(agentguard_gateway_calls_total[5m])), 0.0001)",
+          "legendFormat": "拒绝率",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 2 }, "overrides": [] }
+    },
+    {
+      "type": "stat",
+      "title": "P95 延迟",
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(agentguard_gateway_latency_seconds_bucket[1m])))",
+          "legendFormat": "P95",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 3 }, "overrides": [] }
+    },
+    {
+      "type": "stat",
+      "title": "缓存命中率",
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
+      "targets": [
+        { "expr": "avg(agentguard_cache_hit_ratio)", "legendFormat": "命中率", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "decimals": 2 }, "overrides": [] }
+    },
+    {
+      "type": "timeseries",
+      "title": "各实例 QPS（验证负载均衡与多实例一致性）",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "targets": [
+        { "expr": "sum by (instance) (rate(agentguard_gateway_calls_total[1m]))", "legendFormat": "{{instance}}", "refId": "A" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "决策分布 ALLOW / DENY",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "targets": [
+        { "expr": "sum by (decision) (rate(agentguard_gateway_calls_total[1m]))", "legendFormat": "{{decision}}", "refId": "A" }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "被哪一层拦下（定位问题归属）",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "targets": [
+        {
+          "expr": "sum by (blocked_by) (rate(agentguard_gateway_calls_total{decision=\"DENY\"}[1m]))",
+          "legendFormat": "{{blocked_by}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "被调用最多的资源 Top 8",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+      "targets": [
+        {
+          "expr": "topk(8, sum by (resource) (rate(agentguard_gateway_calls_total[5m])))",
+          "legendFormat": "{{resource}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "网关总耗时 vs 上游耗时（判断瓶颈在自己还是上游）",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 21 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(agentguard_gateway_latency_seconds_bucket[1m])))",
+          "legendFormat": "网关 P95",
+          "refId": "A"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(agentguard_gateway_upstream_latency_seconds_bucket[1m])))",
+          "legendFormat": "上游 P95",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "JVM 堆内存",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 21 },
+      "targets": [
+        { "expr": "jvm_memory_used_bytes{area=\"heap\"}", "legendFormat": "{{instance}} heap", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] }
+    }
+  ]
+}

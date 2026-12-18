@@ -33,17 +33,44 @@ public class GatewayService {
 
     private final List<GatewayFilter> filters;
     private final AuditService auditService;
+    private final com.agentguard.observability.GatewayMetrics gatewayMetrics;
+    private final org.springframework.beans.factory.ObjectProvider<io.micrometer.tracing.Tracer> tracerProvider;
 
-    public GatewayService(List<GatewayFilter> filters, AuditService auditService) {
+    public GatewayService(List<GatewayFilter> filters, AuditService auditService,
+                          com.agentguard.observability.GatewayMetrics gatewayMetrics,
+                          org.springframework.beans.factory.ObjectProvider<io.micrometer.tracing.Tracer> tracerProvider) {
         this.filters = filters.stream()
                 .sorted(Comparator.comparingInt(GatewayFilter::getOrder))
                 .toList();
         this.auditService = auditService;
+        this.gatewayMetrics = gatewayMetrics;
+        this.tracerProvider = tracerProvider;
     }
 
     public ResponseEntity<String> handle(HttpServletRequest request, String resourceCode, byte[] body) {
-        AgentContext ctx = buildContext(request, resourceCode, body);
+        return handle(buildContext(request, resourceCode, body));
+    }
 
+    /**
+     * 直接处理一个已组装好的上下文。
+     * MCP Server 与 SDK 复用网关时走这个入口：它们不经过 Servlet，
+     * 但鉴权、策略、限流、风控、审计一条都不少——这是"所有调用都必须过网关"的关键。
+     */
+    public ResponseEntity<String> handle(AgentContext ctx) {
+        io.micrometer.tracing.Tracer tracer = tracerProvider.getIfAvailable();
+        io.micrometer.tracing.Span span = tracer == null ? null
+                : tracer.nextSpan().name("agentguard.gateway").tag("resource", String.valueOf(ctx.getResourceCode()));
+        try (io.micrometer.tracing.Tracer.SpanInScope ignored =
+                     span == null ? null : tracer.withSpan(span.start())) {
+            return doHandle(ctx, span);
+        } finally {
+            if (span != null) {
+                span.end();
+            }
+        }
+    }
+
+    private ResponseEntity<String> doHandle(AgentContext ctx, io.micrometer.tracing.Span span) {
         FilterResult rejection = null;
         try {
             for (GatewayFilter filter : filters) {
@@ -78,6 +105,17 @@ public class GatewayService {
             auditService.record(ctx);
         } catch (Exception e) {
             log.error("审计记录异常，requestId={}", ctx.getRequestId(), e);
+        }
+
+        try {
+            gatewayMetrics.record(ctx);
+        } catch (Exception e) {
+            log.warn("记录网关指标失败，requestId={}", ctx.getRequestId(), e);
+        }
+        if (span != null) {
+            span.tag("decision", ctx.getDecision() == null ? "UNKNOWN" : ctx.getDecision().name());
+            span.tag("blocked_by", ctx.getBlockedBy() == null ? "NONE" : ctx.getBlockedBy());
+            span.tag("status", String.valueOf(ctx.getResponseStatus()));
         }
 
         return buildResponse(ctx);
